@@ -25,6 +25,7 @@ No cloud, no accounts, no telemetry.
 - 📤 **Export** with sidecar JSON metadata — or everything as one zip
 - 🌍 **Multi-language UI**, multiple themes
 - 💾 **100% local** — your images never leave your machine
+<img width="1054" height="609" alt="image" src="https://github.com/user-attachments/assets/cca41b3d-4ed0-4758-99ba-7e73c6463268" />
 
 ## 📥 Install (Windows 10/11, 64-bit)
 
@@ -39,6 +40,7 @@ page and run it.
   → ROCm · otherwise → CPU
 - Your library lives in `data\` inside the install folder and survives
   uninstalls
+<img width="1045" height="603" alt="image" src="https://github.com/user-attachments/assets/f05250fe-226d-4c98-b4ff-2c4a03b957e7" />
 
 > **AMD notes:** ROCm needs Adrenalin driver 26.2.2+ and a supported card — AMD
 > validates the RX 9070 / 9070 XT / 9060 XT, RX 7900 XTX, PRO W7900, AI PRO

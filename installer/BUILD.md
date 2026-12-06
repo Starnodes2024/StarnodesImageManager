@@ -173,9 +173,11 @@ The flow:
 3. **Detect the GPU.** Asks WMI (`Win32_VideoController`) for the graphics
    card names. Three outcomes:
    - NVIDIA (NVIDIA/GeForce/RTX/GTX/Quadro) → **CUDA mode**
-   - AMD card on the official ROCm support list (RX 9070 / 9070 XT / 9060 XT,
-     RX 7900 XTX, PRO W7900, AI PRO R9700, Ryzen AI iGPUs 890M/880M/8050S/
-     8060S) → **ROCm mode**
+   - AMD card with ROCm wheels: AMD's validated list (RX 9070 / 9070 XT /
+     9060 XT, RX 7900 XTX, PRO W7900, AI PRO R9700, Ryzen AI iGPUs 890M/880M/
+     8050S/8060S) plus the rest of the RX 7000 family, which the same bundle
+     builds kernels for (RX 7900 XT / GRE, RX 7800 XT, RX 7700 XT, RX 7600 /
+     7600 XT, laptop M/S) → **ROCm mode**
    - anything else (older AMD, Intel, none) → **CPU mode**
    (WMI works even when `nvidia-smi` is not on PATH — verified on the dev
    machine, an RTX 5090 Laptop.)

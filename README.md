@@ -34,14 +34,18 @@ page and run it.
 - No admin rights needed (per-user install)
 - No Python? The installer sets up Python 3.12 for you automatically
 - Picks the right AI runtime for your hardware:
-  NVIDIA → CUDA · supported AMD Radeon / Ryzen AI → ROCm · otherwise → CPU
+  NVIDIA → CUDA · AMD Radeon RDNA3+ / Ryzen AI → ROCm · otherwise → CPU
 - Your library lives in `data\` inside the install folder and survives
   uninstalls
 <img width="1045" height="603" alt="image" src="https://github.com/user-attachments/assets/f05250fe-226d-4c98-b4ff-2c4a03b957e7" />
 
-> **AMD notes:** ROCm needs Adrenalin driver 26.2.2+ and a supported card
-> (RX 9070 / 9070 XT / 9060 XT, RX 7900 XTX, PRO W7900, AI PRO R9700,
-> Ryzen AI Max / AI 9 iGPUs). Everything else still works via CPU.
+> **AMD notes:** ROCm needs Adrenalin driver 26.2.2+ and a supported card — AMD
+> validates the RX 9070 / 9070 XT / 9060 XT, RX 7900 XTX, PRO W7900, AI PRO
+> R9700 and Ryzen AI Max / AI 9 iGPUs. The installer also attempts the rest of
+> the RX 7000 line AMD left off that list (RX 7900 XT / GRE, RX 7800 XT,
+> RX 7700 XT, RX 7600 / 7600 XT and the laptop M/S parts — verified on an
+> RX 7800 XT) and falls back to the CPU build automatically if the GPU check
+> fails. Everything else still works via CPU.
 > First AI caption run downloads the model once (~1.5 GB).
 
 ## 🛠️ Run from source (developers)

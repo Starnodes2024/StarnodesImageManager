@@ -5,7 +5,7 @@
 #    - creates the virtual environment
 #    - installs core dependencies
 #    - NVIDIA GPU : PyTorch CUDA 12.8        (auto-detected)
-#    - AMD GPU    : PyTorch ROCm 7.2.1       (supported Radeon / Ryzen AI)
+#    - AMD GPU    : PyTorch ROCm 7.2.1       (Radeon / Ryzen AI)
 #    - otherwise  : PyTorch CPU build        (works everywhere)
 #  Safe to re-run: it repairs / completes a partial installation.
 #
@@ -100,11 +100,18 @@ function Get-GpuNames {
     } catch { return @() }
 }
 
-# AMD GPUs supported by the official "AMD Software: PyTorch on Windows"
+# AMD GPUs validated by the official "AMD Software: PyTorch on Windows"
 # (ROCm 7.2.1) release: RX 9070 / 9070 XT / 9060 XT, RX 7900 XTX, PRO W7900,
 # AI PRO R9700, plus Ryzen AI Max / AI 9 iGPUs (Radeon 890M / 880M / 8050S /
-# 8060S). Everything else falls back to the CPU build.
-$AmdSupportedPattern = "RX 9070|RX 9060 XT|RX 7900 XTX|W7900|R9700|890M|880M|8050S|8060S"
+# 8060S).
+# The same wheel bundle also ships kernels for the whole RDNA3 / RDNA4 family
+# (gfx1100 / gfx1101 / gfx1102 / gfx115x / gfx120x - rocBLAS and hipBLASLt
+# Tensile libraries), so the RX 7000 cards AMD left off that list are attempted
+# too: the desktop line (RX 7900 XTX / XT / GRE = gfx1100, RX 7800 XT / 7700 XT
+# = gfx1101, RX 7600 / 7600 XT = gfx1102) and the laptop M/S parts built from
+# the same dies. The self-check in step 5 still decides - a card the runtime
+# refuses gets the CPU build instead.
+$AmdSupportedPattern = "RX 9070|RX 9060 XT|RX 7[6-9]\d0|W7900|R9700|890M|880M|8050S|8060S"
 
 $gpuNames  = Get-GpuNames
 $nvidiaGpu = $null; $amdGpu = $null; $amdUnsupported = $null

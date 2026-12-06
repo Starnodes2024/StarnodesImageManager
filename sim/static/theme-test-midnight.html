@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIM — Starnodes Image Manager</title>
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="assets/favicon-64.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand">
+      <img class="brand-logo" src="assets/logo-side-128.png" alt="SIM mascot">
+      <div class="brand-text">
+        <div class="brand-name">SIM<span class="brand-star">★</span></div>
+        <div class="brand-sub">Starnodes Image Manager</div>
+      </div>
+    </div>
+    <nav id="views"></nav>
+    <div class="side-head"><span data-i18n="side_collections">Collections</span> <button id="btn-new-collection" data-i18n-title="title_new_collection" title="New collection">+</button></div>
+    <nav id="collections"></nav>
+    <div class="side-head"><span data-i18n="side_folders">Folders</span> <button id="btn-add-folder" data-i18n-title="title_add_folder" title="Add folder">+</button></div>
+    <div id="folders"></div>
+    <div id="stats"></div>
+  </aside>
+
+  <main>
+    <header id="topbar">
+      <input id="search" type="search" data-i18n-ph="search_ph" placeholder="Search captions, prompts, models, names…  ( / )" autocomplete="off">
+      <button id="btn-filters" data-i18n-title="title_filters" title="Filters">⚙</button>
+      <button id="btn-settings" data-i18n-title="title_settings" title="Settings">🛠</button>
+      <button id="btn-caption" data-i18n="btn_caption">✨ Caption</button>
+      <button id="btn-caption-folder" data-i18n="btn_caption_folder" data-i18n-title="title_caption_folder" title="Caption ALL images in the selected folder (even ones with prompts)">📁 Caption folder</button>
+      <span id="selbar" class="hidden">
+        <b id="selcount"></b>
+        <button data-act="tag" data-i18n="act_tag">🏷 Tag</button>
+        <button data-act="collect" data-i18n="act_collect">📚 Collect</button>
+        <button data-act="nsfw" data-i18n="act_rate" data-i18n-title="title_rate" title="Rate selected images NSFW/SFW">🔞 Rate</button>
+        <button data-act="export" data-i18n="act_export">📤 Export</button>
+        <button data-act="trash" data-i18n="act_trash">🗑 Trash</button>
+        <button data-act="clear">✖</button>
+      </span>
+      <span id="spacer"></span>
+    </header>
+
+    <div id="filters" class="hidden">
+      <label><span data-i18n="f_minw">Min W</span> <input type="number" id="f-minw" placeholder="0"></label>
+      <label><span data-i18n="f_maxw">Max W</span> <input type="number" id="f-maxw" placeholder="∞"></label>
+      <label><span data-i18n="f_minh">Min H</span> <input type="number" id="f-minh" placeholder="0"></label>
+      <label><span data-i18n="f_maxh">Max H</span> <input type="number" id="f-maxh" placeholder="∞"></label>
+      <label><span data-i18n="f_minmb">Min MB</span> <input type="number" id="f-minmb" step="0.1" placeholder="0"></label>
+      <label><span data-i18n="f_model">Model</span> <input id="f-model" data-i18n-ph="f_model_ph" placeholder="e.g. flux, sdxl"></label>
+      <label><span data-i18n="f_rating">Rating</span> <select id="f-nsfw">
+        <option value="" data-i18n="rating_all">All</option>
+        <option value="sfw" data-i18n="rating_sfw">SFW only</option>
+        <option value="nsfw" data-i18n="rating_nsfw">NSFW only</option></select></label>
+      <label><span data-i18n="f_sort">Sort</span> <select id="f-sort">
+        <option value="newest" data-i18n="sort_newest">Newest</option><option value="oldest" data-i18n="sort_oldest">Oldest</option>
+        <option value="largest" data-i18n="sort_largest">Largest</option><option value="smallest" data-i18n="sort_smallest">Smallest</option>
+        <option value="name" data-i18n="sort_name">Name</option></select></label>
+      <button id="f-apply" data-i18n="f_apply">Apply</button>
+      <button id="f-reset" data-i18n="f_reset">Reset</button>
+    </div>
+
+    <div id="gridwrap"><div id="grid"></div><div id="sentinel"></div>
+      <div id="empty" class="hidden" data-i18n="empty">Nothing here yet.<br>Add a folder in the sidebar to start indexing.</div>
+    </div>
+
+    <footer id="statusbar">
+      <span id="count"></span><span id="job"></span>
+    </footer>
+  </main>
+
+  <div id="activity" class="hidden">
+    <div class="act-row"><span id="activity-icon">⏳</span><span id="activity-text"></span><span id="activity-pct"></span></div>
+    <div class="act-bar"><div id="activity-fill"></div></div>
+  </div>
+</div>
+
+<div id="lightbox" class="hidden">
+  <div id="lb-backdrop"></div>
+  <div id="lb-panel">
+    <img id="lb-img">
+    <div id="lb-side">
+      <div id="lb-meta"></div>
+      <label><span data-i18n="lb_caption">Caption</span> <textarea id="lb-caption" rows="4"></textarea></label>
+      <label><span data-i18n="lb_tags">Tags</span> <input id="lb-tags"></label>
+      <div class="lb-actions">
+        <button id="lb-save" data-i18n="lb_save">Save</button>
+        <button id="lb-open" data-i18n="lb_open">Open file</button>
+        <button id="lb-reveal" data-i18n="lb_reveal">Reveal</button>
+        <button id="lb-trash" class="danger" data-i18n="lb_trash">Trash</button>
+        <button id="lb-close" class="danger" data-i18n="lb_close">Close</button>
+      </div>
+      <div id="lb-nav"><button id="lb-prev">◀</button><span id="lb-pos"></span><button id="lb-next">▶</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<dialog id="dlg">
+  <form method="dialog" id="dlg-form">
+    <h3 id="dlg-title"></h3>
+    <div id="dlg-body"></div>
+    <menu><button value="cancel" data-i18n="dlg_cancel">Cancel</button><button id="dlg-ok" value="ok" class="primary" data-i18n="dlg_ok">OK</button></menu>
+  </form>
+</dialog>
+
+<!-- Settings Page -->
+<div id="settings-page" class="hidden">
+  <div class="settings-header">
+    <h2 data-i18n="set_title">⚙ Settings</h2>
+    <button id="settings-close" class="close-btn" data-i18n="set_close">✕ Close</button>
+  </div>
+  <div class="settings-tabs">
+    <button class="tab-btn active" data-tab="general" data-i18n="tab_general">General</button>
+    <button class="tab-btn" data-tab="database" data-i18n="tab_database">Database</button>
+    <button class="tab-btn" data-tab="appearance" data-i18n="tab_appearance">Appearance</button>
+  </div>
+  <div class="settings-content">
+    <!-- General Tab -->
+    <div id="tab-general" class="tab-panel active">
+      <h3 data-i18n="set_caption_settings">Caption Settings</h3>
+      <label><span data-i18n="set_caption_model">Caption model</span>
+        <select id="set-model">
+          <option value="" data-i18n="model_fl">Florence-2-large (fast)</option>
+          <option value="microsoft/Florence-2-base" data-i18n="model_fb">Florence-2-base (fastest)</option>
+          <option value="Qwen/Qwen2.5-VL-3B-Instruct" data-i18n="model_qwen">Qwen2.5-VL-3B (detailed, slow)</option>
+        </select></label>
+      <label><span data-i18n="set_prompt">Caption system prompt (used by Qwen2.5-VL)</span>
+        <textarea id="set-prompt" rows="6" data-i18n-ph="set_prompt_ph" placeholder="Describe this image in detail..."></textarea></label>
+      <label><span data-i18n="set_maxtok">Max caption tokens (Qwen)</span> <input id="set-maxtok" type="number" value="256"></label>
+      <button type="button" id="set-nsfw-all" style="margin-top:8px" data-i18n="set_nsfw_all">🔞 Rate ALL unrated images now</button>
+    </div>
+
+    <!-- Database Tab -->
+    <div id="tab-database" class="tab-panel">
+      <h3 data-i18n="db_mgmt">Database Management</h3>
+      <div class="db-stats" id="db-stats">
+        <div class="stat-item"><span class="stat-label" data-i18n="db_size">Database size:</span> <span id="stat-db-size">—</span></div>
+        <div class="stat-item"><span class="stat-label" data-i18n="db_images">Images:</span> <span id="stat-n-images">—</span></div>
+        <div class="stat-item"><span class="stat-label" data-i18n="db_folders">Folders:</span> <span id="stat-n-folders">—</span></div>
+      </div>
+      <div class="db-actions">
+        <button type="button" id="db-backup" class="db-btn" data-i18n="db_backup">💾 Backup Database</button>
+        <button type="button" id="db-import" class="db-btn" data-i18n="db_import">📥 Import Database</button>
+        <button type="button" id="db-optimize" class="db-btn" data-i18n="db_optimize">⚡ Optimize Database</button>
+        <button type="button" id="db-clear" class="db-btn danger" data-i18n="db_clear">🗑 Clear Database</button>
+      </div>
+      <div id="db-message" class="db-message hidden"></div>
+    </div>
+
+    <!-- Appearance Tab -->
+    <div id="tab-appearance" class="tab-panel">
+      <h3 data-i18n="theme">Theme</h3>
+      <div class="theme-grid">
+        <label class="theme-option">
+          <input type="radio" name="theme" value="dark" checked>
+          <div class="theme-preview" style="background:#101216">
+            <div class="theme-bar" style="background:#171a20"></div>
+            <div class="theme-content" data-i18n="theme_dark">Dark (default)</div>
+          </div>
+        </label>
+        <label class="theme-option">
+          <input type="radio" name="theme" value="light">
+          <div class="theme-preview" style="background:#ffffff">
+            <div class="theme-bar" style="background:#f5f5f5"></div>
+            <div class="theme-content" style="color:#000" data-i18n="theme_light">Light</div>
+          </div>
+        </label>
+        <label class="theme-option">
+          <input type="radio" name="theme" value="midnight">
+          <div class="theme-preview" style="background:#0a0e14">
+            <div class="theme-bar" style="background:#141922"></div>
+            <div class="theme-content" data-i18n="theme_midnight">Midnight Blue</div>
+          </div>
+        </label>
+        <label class="theme-option">
+          <input type="radio" name="theme" value="solarized">
+          <div class="theme-preview" style="background:#002b36">
+            <div class="theme-bar" style="background:#073642"></div>
+            <div class="theme-content" data-i18n="theme_solarized">Solarized Dark</div>
+          </div>
+        </label>
+      </div>
+
+      <h3 style="margin-top:24px" data-i18n="language_section">Language</h3>
+      <label><span data-i18n="language">Interface language</span>
+        <select id="set-language">
+          <option value="en">English</option>
+          <option value="de">Deutsch (German)</option>
+          <option value="es">Español (Spanish)</option>
+          <option value="fr">Français (French)</option>
+          <option value="it">Italiano (Italian)</option>
+          <option value="pt">Português (Portuguese)</option>
+          <option value="ru">Русский (Russian)</option>
+          <option value="zh">中文 (Chinese)</option>
+          <option value="ja">日本語 (Japanese)</option>
+          <option value="ko">한국어 (Korean)</option>
+        </select></label>
+      <p class="hint" data-i18n="language_hint">Interface will reload to apply the new language.</p>
+    </div>
+  </div>
+  <div class="settings-footer">
+    <button id="settings-save" class="primary" data-i18n="set_save">💾 Save Settings</button>
+  </div>
+</div>
+<script src="app.js"></script>
+<script>const o=new MutationObserver(()=>{if(document.body.dataset.theme!=="midnight")document.body.dataset.theme="midnight"});o.observe(document.body,{attributes:true,attributeFilter:["data-theme"]});document.body.dataset.theme="midnight";</script></body>
+</html>

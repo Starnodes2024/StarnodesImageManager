@@ -1,7 +1,5 @@
-pillow
-pyqt6
-watchdog
-numpy
-sqlalchemy
-psutil
-requests
+fastapi>=0.115
+uvicorn[standard]>=0.30
+Pillow>=10.4
+numpy>=1.26
+pywebview>=5.0

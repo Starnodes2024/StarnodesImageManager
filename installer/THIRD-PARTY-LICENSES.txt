@@ -1,0 +1,53 @@
+# Third-Party Licenses
+
+SIM v2 (Starnodes Image Manager) is proprietary software — see LICENSE.txt.
+It builds on the following third-party components, which remain under their
+own licenses. This app does not relicense them.
+
+## Python packages (installed by the setup program)
+
+| Package        | License        | Used for                          |
+|----------------|----------------|-----------------------------------|
+| FastAPI        | MIT            | local web API                     |
+| uvicorn        | BSD-3-Clause   | ASGI server                       |
+| Pillow         | MIT-CMU (HPND) | image decoding / thumbnails       |
+| numpy          | BSD-3-Clause   | perceptual hashing                |
+| PyTorch        | BSD-3-Clause   | AI inference (CUDA, ROCm or CPU build) |
+| AMD ROCm SDK   | MIT            | AMD GPU runtime (ROCm installs only)  |
+| transformers   | Apache-2.0     | model loading (Hugging Face)      |
+| accelerate     | Apache-2.0     | model device mapping              |
+
+PyTorch bundles further components (cuDNN, NCCL, etc.) under their own
+licenses — see https://github.com/pytorch/pytorch/blob/main/LICENSE and
+the notices in the installed `torch` package.
+
+## AI models (downloaded separately, on your choice)
+
+**The models are not part of this application** and are never redistributed
+by it. They are downloaded directly from huggingface.co at install time or
+on first use and remain under their own licenses.
+
+### microsoft/Florence-2-large and microsoft/Florence-2-base
+- Used for: automatic image captioning and auto-tagging (default models)
+- License: **MIT License**, Copyright Microsoft
+- Source: https://huggingface.co/microsoft/Florence-2-large
+- The MIT license permits commercial use, modification and redistribution
+  with attribution. Note: Florence-2 ships remote code (modeling_florence2.py)
+  that is part of the MIT-licensed repository.
+
+### Qwen/Qwen2.5-VL-3B-Instruct (optional, only if you choose it)
+- Used for: optional higher-quality detailed captions
+- License: **Apache License 2.0**, Copyright Alibaba Qwen team
+- Source: https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct
+- Apache-2.0 permits commercial use; see the license text in the model repo.
+- Larger Qwen2.5-VL variants (32B/72B) use a different, restrictive Qwen
+  license — this app only references the 3B Apache-2.0 model.
+
+### Falconsai/nsfw_image_detection (optional)
+- Used for: optional automatic NSFW/SFW content rating
+- **The repository does not include a license file.** Without an explicit
+  license, default copyright law applies ("all rights reserved"). The model
+  is only downloaded and used **locally on your own machine** by your own
+  choice; this app does not redistribute it. If you need a permissively
+  licensed alternative, swap `NSFW_MODEL` in `sim/config.py` for any model
+  with a clear license.

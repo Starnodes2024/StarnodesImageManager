@@ -1,0 +1,7 @@
+# GPU captioning extras — RTX cards need the cu128 wheels (Turing+).
+# NOTE: install torch with --index-url (not --extra-index-url), otherwise pip
+# may resolve the CPU-only wheel from PyPI:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+torch>=2.7
+transformers>=4.51
+accelerate>=1.0

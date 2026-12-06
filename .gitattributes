@@ -1,0 +1,12 @@
+* text=auto
+
+# Windows scripts must stay CRLF (cmd.exe batch labels break with LF)
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.vbs text eol=crlf
+
+# binary assets
+*.png binary
+*.ico binary
+*.bmp binary
+*.webp binary

@@ -1,0 +1,19 @@
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+
+# --- app data (never commit libraries!) ---
+data/
+.sim2/
+tests/_testimgs/
+tests/_simhome_test/
+
+# --- build output (uploaded as GitHub release assets instead) ---
+dist/
+release-package/
+
+# --- logs & scratch ---
+*.log
+testinstall/
+innosetup*.exe

@@ -16,6 +16,8 @@ own licenses. This app does not relicense them.
 | AMD ROCm SDK   | MIT            | AMD GPU runtime (ROCm installs only)  |
 | transformers   | Apache-2.0     | model loading (Hugging Face)      |
 | accelerate     | Apache-2.0     | model device mapping              |
+| num2words      | LGPL (package metadata) | SmolVLM processor          |
+| docopt         | MIT            | num2words dependency               |
 
 PyTorch bundles further components (cuDNN, NCCL, etc.) under their own
 licenses — see https://github.com/pytorch/pytorch/blob/main/LICENSE and
@@ -24,24 +26,37 @@ the notices in the installed `torch` package.
 ## AI models (downloaded separately, on your choice)
 
 **The models are not part of this application** and are never redistributed
-by it. They are downloaded directly from huggingface.co at install time or
-on first use and remain under their own licenses.
+by it. Only the model selected in Settings is downloaded, directly from
+huggingface.co on its first real caption use. Models remain under their own
+licenses and are cached in the app's local data\models directory.
 
-### microsoft/Florence-2-large and microsoft/Florence-2-base
-- Used for: automatic image captioning and auto-tagging (default models)
-- License: **MIT License**, Copyright Microsoft
-- Source: https://huggingface.co/microsoft/Florence-2-large
-- The MIT license permits commercial use, modification and redistribution
-  with attribution. Note: Florence-2 ships remote code (modeling_florence2.py)
-  that is part of the MIT-licensed repository.
+### huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated and
+### huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated
+- Used for: fast general captions and higher-quality detailed captions
+- License: **Apache License 2.0**; derived from Alibaba Qwen3-VL checkpoints
+- Sources: https://huggingface.co/huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated
+  and https://huggingface.co/huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated
+- Native Transformers architecture; no remote model code is executed.
+- These abliterated variants have reduced safety filtering/refusal behavior.
+  Users must review generated text and are responsible for lawful, appropriate
+  use. They are not suitable for every audience or public setting.
 
-### Qwen/Qwen2.5-VL-3B-Instruct (optional, only if you choose it)
-- Used for: optional higher-quality detailed captions
-- License: **Apache License 2.0**, Copyright Alibaba Qwen team
-- Source: https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct
-- Apache-2.0 permits commercial use; see the license text in the model repo.
-- Larger Qwen2.5-VL variants (32B/72B) use a different, restrictive Qwen
-  license — this app only references the 3B Apache-2.0 model.
+### internlm/CapRL-Qwen3VL-2B and internlm/CapRL-Qwen3VL-4B
+- Used for: specialized dense image captions and auto-tagging
+- License: **Apache License 2.0**, Copyright InternLM contributors
+- Sources: https://huggingface.co/internlm/CapRL-Qwen3VL-2B and
+  https://huggingface.co/internlm/CapRL-Qwen3VL-4B
+- These checkpoints use the same native Qwen3-VL architecture.
+
+### HuggingFaceTB/SmolVLM2-256M-Video-Instruct and
+### HuggingFaceTB/SmolVLM2-500M-Video-Instruct
+- Used for: ultra-fast bulk tagging and lightweight captions on low-memory PCs
+- License: **Apache License 2.0**, Hugging Face
+- Sources: https://huggingface.co/HuggingFaceTB/SmolVLM2-256M-Video-Instruct
+  and https://huggingface.co/HuggingFaceTB/SmolVLM2-500M-Video-Instruct
+- Native Transformers SmolVLM architecture; no remote model code is executed.
+- These compact models prioritize speed and low memory use over caption detail
+  and accuracy. Review generated text, especially for important classifications.
 
 ### Falconsai/nsfw_image_detection (optional)
 - Used for: optional automatic NSFW/SFW content rating

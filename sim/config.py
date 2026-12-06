@@ -8,6 +8,10 @@ DB_PATH = HOME / "library.db"
 THUMB_DIR = HOME / "thumbs"
 TRASH_DIR = HOME / "trash"
 MODELS_DIR = HOME / "models"
+# Transformers pipelines do not all accept cache_dir in v5.x. Set the Hugging
+# Face home before any model library is imported so every optional model uses
+# this installation's own data\models folder by default.
+os.environ.setdefault("HF_HOME", str(MODELS_DIR))
 
 HOME.mkdir(parents=True, exist_ok=True)
 THUMB_DIR.mkdir(parents=True, exist_ok=True)
@@ -20,13 +24,34 @@ VIDEO_EXTS: set[str] = set()  # reserved for future
 
 THUMB_SIZE = 256          # px, longest edge for cached thumbs
 
-# Caption models
-# Florence-2: Fast (~4.8 img/s), good quality for bulk captioning
-# Note: Qwen2.5-VL and newer models need transformers 4.49+
-# Current transformers 4.44.2 supports Florence-2 well
-CAPTION_MODEL_DEFAULT = "microsoft/Florence-2-large"   # fast, good for bulk
-CAPTION_MODEL_FAST = "microsoft/Florence-2-base"       # very fast, basic
-CAPTION_MODEL_DETAILED = "Qwen/Qwen2.5-VL-3B-Instruct" # higher quality, slower
+# Caption models: native Qwen3-VL and SmolVLM support in Transformers.
+# Weights download on first real caption use, not during app installation.
+CAPTION_MODEL_DEFAULT = "huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated"  # quality default
+CAPTION_MODEL_FAST = CAPTION_MODEL_DEFAULT
+CAPTION_MODEL_QUALITY = "huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated"  # finer general detail
+CAPTION_MODEL_DENSE = "internlm/CapRL-Qwen3VL-2B"     # dense captions, faster
+CAPTION_MODEL_DETAILED = "internlm/CapRL-Qwen3VL-4B"  # dense captions, best
+CAPTION_MODEL_ULTRAFAST = "HuggingFaceTB/SmolVLM2-256M-Video-Instruct"  # bulk tagging
+CAPTION_MODEL_LIGHT = "HuggingFaceTB/SmolVLM2-500M-Video-Instruct"      # lightweight captions
+CAPTION_MODEL_SMOL_IDS = frozenset({CAPTION_MODEL_ULTRAFAST, CAPTION_MODEL_LIGHT})
+CAPTION_MODEL_IDS = frozenset({
+    CAPTION_MODEL_DEFAULT, CAPTION_MODEL_QUALITY,
+    CAPTION_MODEL_DENSE, CAPTION_MODEL_DETAILED,
+    CAPTION_MODEL_ULTRAFAST, CAPTION_MODEL_LIGHT,
+})
+_LEGACY_CAPTION_MODELS = {
+    "microsoft/Florence-2-large": CAPTION_MODEL_DEFAULT,
+    "microsoft/Florence-2-base": CAPTION_MODEL_DEFAULT,
+    "Qwen/Qwen2.5-VL-3B-Instruct": CAPTION_MODEL_QUALITY,
+}
+
+def normalize_caption_model(model_id: str | None) -> str:
+    """Map retired/unknown selections to a supported native caption model."""
+    if not model_id:
+        return CAPTION_MODEL_DEFAULT
+    if model_id in _LEGACY_CAPTION_MODELS:
+        return _LEGACY_CAPTION_MODELS[model_id]
+    return model_id if model_id in CAPTION_MODEL_IDS else CAPTION_MODEL_DEFAULT
 
 # NSFW/SFW classifier: tiny uncensored ViT, binary (nsfw|normal) + score,
 # runs on CPU too. Used for automatic content rating.

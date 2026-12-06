@@ -126,13 +126,17 @@
       <h3 data-i18n="set_caption_settings">Caption Settings</h3>
       <label><span data-i18n="set_caption_model">Caption model</span>
         <select id="set-model">
-          <option value="" data-i18n="model_fl">Florence-2-large (fast)</option>
-          <option value="microsoft/Florence-2-base" data-i18n="model_fb">Florence-2-base (fastest)</option>
-          <option value="Qwen/Qwen2.5-VL-3B-Instruct" data-i18n="model_qwen">Qwen2.5-VL-3B (detailed, slow)</option>
+          <option value="huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated" data-i18n="model_qwen2">Huihui Qwen3-VL 2B (fast, default)</option>
+          <option value="huihui-ai/Huihui-Qwen3-VL-4B-Instruct-abliterated" data-i18n="model_qwen4">Huihui Qwen3-VL 4B (higher quality)</option>
+          <option value="internlm/CapRL-Qwen3VL-2B" data-i18n="model_caprl2">CapRL 2B (dense captions, fast)</option>
+          <option value="internlm/CapRL-Qwen3VL-4B" data-i18n="model_caprl4">CapRL 4B (dense captions, best)</option>
+          <option value="HuggingFaceTB/SmolVLM2-256M-Video-Instruct" data-i18n="model_smol256">SmolVLM2 256M (ultra-fast bulk tags)</option>
+          <option value="HuggingFaceTB/SmolVLM2-500M-Video-Instruct" data-i18n="model_smol500">SmolVLM2 500M (fast, low VRAM)</option>
         </select></label>
-      <label><span data-i18n="set_prompt">Caption system prompt (used by Qwen2.5-VL)</span>
+      <p><small data-i18n="model_download_note">The selected model downloads on first caption use. 4B models need more disk space and VRAM.</small></p>
+      <label><span data-i18n="set_prompt">Caption system prompt (Qwen3-VL / CapRL / SmolVLM)</span>
         <textarea id="set-prompt" rows="6" data-i18n-ph="set_prompt_ph" placeholder="Describe this image in detail..."></textarea></label>
-      <label><span data-i18n="set_maxtok">Max caption tokens (Qwen)</span> <input id="set-maxtok" type="number" value="256"></label>
+      <label><span data-i18n="set_maxtok">Max caption tokens</span> <input id="set-maxtok" type="number" value="256"></label>
       <button type="button" id="set-nsfw-all" style="margin-top:8px" data-i18n="set_nsfw_all">🔞 Rate ALL unrated images now</button>
     </div>
 

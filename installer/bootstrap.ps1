@@ -5,7 +5,7 @@
 #    - creates the virtual environment
 #    - installs core dependencies
 #    - NVIDIA GPU : PyTorch CUDA 12.8        (auto-detected)
-#    - AMD GPU    : PyTorch ROCm 7.2.1       (supported Radeon / Ryzen AI)
+#    - AMD GPU    : PyTorch ROCm 7.2.1       (Radeon / Ryzen AI)
 #    - otherwise  : PyTorch CPU build        (works everywhere)
 #  Safe to re-run: it repairs / completes a partial installation.
 #
@@ -100,11 +100,17 @@ function Get-GpuNames {
     } catch { return @() }
 }
 
-# AMD GPUs supported by the official "AMD Software: PyTorch on Windows"
+# AMD GPUs validated by the official "AMD Software: PyTorch on Windows"
 # (ROCm 7.2.1) release: RX 9070 / 9070 XT / 9060 XT, RX 7900 XTX, PRO W7900,
 # AI PRO R9700, plus Ryzen AI Max / AI 9 iGPUs (Radeon 890M / 880M / 8050S /
-# 8060S). Everything else falls back to the CPU build.
-$AmdSupportedPattern = "RX 9070|RX 9060 XT|RX 7900 XTX|W7900|R9700|890M|880M|8050S|8060S"
+# 8060S).
+# The same wheel bundle also ships kernels for the RDNA3 / RDNA4 families
+# (gfx1100 / gfx1101 / gfx1102 / gfx115x / gfx120x), so the RX 7000 cards AMD
+# left off that list are attempted too: RX 7900 XT / GRE, RX 7800 XT,
+# RX 7700 XT, RX 7600 / 7600 XT and the corresponding laptop M/S parts.
+# The runtime self-check still decides: a refused card gets the CPU build.
+# Expanded RX 7000 detection contributed in PR #5 by @aksugat.
+$AmdSupportedPattern = "RX 9070|RX 9060 XT|RX 7[6-9]\d0|W7900|R9700|890M|880M|8050S|8060S"
 
 $gpuNames  = Get-GpuNames
 $nvidiaGpu = $null; $amdGpu = $null; $amdUnsupported = $null
@@ -156,7 +162,9 @@ function Pip($pipArgs, $what) {
 }
 
 function Install-CpuTorch {
-    Pip @("--force-reinstall", "torch", "--index-url", "https://download.pytorch.org/whl/cpu") "PyTorch (CPU)"
+    # Qwen's processor needs torchvision as well as torch. Keep both on the
+    # same index and let pip select their matching CUDA/CPU versions.
+    Pip @("--force-reinstall", "torch", "torchvision", "--index-url", "https://download.pytorch.org/whl/cpu") "PyTorch + torchvision (CPU)"
     return "cpu"
 }
 
@@ -172,7 +180,7 @@ if ($Mode -ne "core") {
         Write-Host ""
         Log "Installing PyTorch with CUDA 12.8 - this is a large download (several GB)." "Yellow"
         Log "Depending on your connection this can take 10-30 minutes. Please keep this window open." "Yellow"
-        Pip @("torch", "--index-url", "https://download.pytorch.org/whl/cu128") "PyTorch (CUDA 12.8)"
+        Pip @("torch", "torchvision", "--index-url", "https://download.pytorch.org/whl/cu128") "PyTorch + torchvision (CUDA 12.8)"
         $torchFlavor = "cu128"
         # sanity check: the CUDA wheel must import AND see the GPU; else fall back to CPU
         $chk = & $VenvPy -c "import torch;print('ok' if torch.cuda.is_available() else 'nocuda')" 2>$null
@@ -194,7 +202,7 @@ if ($Mode -ne "core") {
               "$rocm/rocm-7.2.1.tar.gz") "AMD ROCm SDK 7.2.1"
         Pip @("--no-cache-dir",
               "$rocm/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
-              "$rocm/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl") "PyTorch 2.9.1 (ROCm 7.2.1)"
+              "$rocm/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl") "PyTorch 2.9.1 + torchvision (ROCm 7.2.1)"
         $torchFlavor = "rocm7.2.1"
         # ROCm's HIP layer exposes the standard torch.cuda API - the self-check
         # is identical to the NVIDIA one and the app needs no code changes.
@@ -207,8 +215,15 @@ if ($Mode -ne "core") {
         Log "Installing PyTorch (CPU build, about 200 MB) - captions will run on your CPU." "Yellow"
         $torchFlavor = Install-CpuTorch
     }
-    Pip @("transformers", "accelerate") "AI captioning stack (transformers)"
-    Log "AI captioning ready ($torchFlavor). Models download on first use inside the app." "Green"
+    # Native Qwen3-VL / CapRL / SmolVLM support: no remote code or optional
+    # FlashAttention package. Pin the release covered by our real GPU tests.
+    Pip @("transformers==5.26.0", "accelerate>=1.0", "num2words>=0.5.14") "native vision-language captioning stack"
+    $aiChk = & $VenvPy -c "import torch,torchvision,transformers,num2words;from transformers import AutoProcessor,Qwen3VLForConditionalGeneration,SmolVLMForConditionalGeneration;print('ok',transformers.__version__)" 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $aiChk | ForEach-Object { Log "AI self-check: $_" "Red" }
+        Fail "The AI captioning dependencies could not be imported."
+    }
+    Log "AI captioning dependencies verified ($aiChk, $torchFlavor). Models download on first use." "Green"
 } else {
     Log "Core install: AI captioning skipped (can be added later by re-running setup)." "Yellow"
 }

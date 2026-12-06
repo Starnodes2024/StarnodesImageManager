@@ -46,13 +46,17 @@ class SettingIn(BaseModel):
 
 @app.get("/api/settings")
 def get_settings():
-    return {k: db.get_setting(k, "") for k in SETTING_KEYS}
+    out = {k: db.get_setting(k, "") for k in SETTING_KEYS}
+    # Transparently migrate Florence/Qwen2.5 selections from older installs.
+    out["caption_model"] = config.normalize_caption_model(out["caption_model"])
+    return out
 
 @app.put("/api/settings")
 def put_setting(body: SettingIn):
     if body.key not in SETTING_KEYS:
         raise HTTPException(400, f"unknown setting {body.key}")
-    db.set_setting(body.key, body.value)
+    value = config.normalize_caption_model(body.value) if body.key == "caption_model" else body.value
+    db.set_setting(body.key, value)
     return {"ok": True}
 
 class NsfwScanIn(BaseModel):

@@ -1,39 +1,21 @@
-"""Captioning worker: Florence-2 and Qwen2.5-VL loaded IN-PROCESS (no Ollama, no server).
+"""Native Qwen3-VL and SmolVLM captioning with no external server.
 
-Model loads lazily on first use (~0.5 GB VRAM base, ~1.5 GB large for Florence-2,
-~6 GB for Qwen2.5-VL-3B in fp16), stays warm, and a single background thread drains
-the job queue so the UI never blocks.
-
-Florence-2 supports: <CAPTION> (short, fast), <DETAILED_CAPTION>, and
-<OPEN_VOCABULARY_DETECTION> -> auto tags (subject, objects, scene words).
-
-Qwen2.5-VL provides higher quality detailed captions with better understanding
-of composition, style, and artistic elements.
-
-Caption prompts can be customized in Settings -> Caption Prompt.
+All models use native Transformers implementations — no trust_remote_code,
+Florence compatibility shims, or FlashAttention package. The selected model
+downloads only on its first real caption job, then stays warm. A single
+background worker drains the queue without blocking the UI.
 """
 import queue
+import re
+import sys
 import threading
 import time
-import sys
-import types
-import importlib.machinery
-import os
-import json
 from . import db, config
-
-# Stub flash_attn so Florence-2's remote code passes the import check
-# (we use eager attention, not flash_attn, but the check_imports() gate
-#  requires the module to exist)
-if "flash_attn" not in sys.modules:
-    _fa = types.ModuleType("flash_attn")
-    _fa.__spec__ = importlib.machinery.ModuleSpec("flash_attn", loader=None)
-    sys.modules["flash_attn"] = _fa
 
 _q: "queue.Queue[tuple]" = queue.Queue()
 _worker: threading.Thread | None = None
 _lock = threading.Lock()
-_state = {"model": None, "processor": None, "model_id": None, "loading": False, "gpu": "none", "model_type": "florence"}
+_state = {"model": None, "processor": None, "model_id": None, "loading": False, "gpu": "none", "model_type": None}
 
 # --- NSFW/SFW classifier (separate tiny model, kept warm, CPU-friendly) -----
 _nsfw = {"pipe": None, "loading": False}
@@ -69,54 +51,54 @@ def _classify_nsfw(pipe, im):
         return None, None
 
 def _load_model(model_id: str):
-    """Load Florence-2 model (original)."""
-    global _worker
+    """Load a supported native Qwen3-VL, CapRL, or SmolVLM checkpoint."""
     import torch
-    from transformers import AutoProcessor, AutoModelForCausalLM
+    from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
     t0 = time.time()
-    db.log(f"Loading caption model {model_id} ...")
-    processor = AutoProcessor.from_pretrained(model_id, trust_remote_code=True)
-    model = AutoModelForCausalLM.from_pretrained(
-        model_id, trust_remote_code=True,
-        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32)
+    model_type = "smolvlm" if model_id in config.CAPTION_MODEL_SMOL_IDS else "qwen3vl"
+    db.log(f"Loading native {model_type} caption model {model_id} ...")
+    processor_args = {"cache_dir": str(config.MODELS_DIR)}
+    if model_type == "qwen3vl":
+        processor_args["max_pixels"] = 768 * 768
+    else:
+        from transformers import SmolVLMForConditionalGeneration
+    processor = AutoProcessor.from_pretrained(model_id, **processor_args)
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    else:
+        dtype = torch.float32
+    model_class = (SmolVLMForConditionalGeneration if model_type == "smolvlm"
+                   else Qwen3VLForConditionalGeneration)
+    model = model_class.from_pretrained(
+        model_id, cache_dir=str(config.MODELS_DIR), dtype=dtype,
+        attn_implementation="sdpa")
     model.to(device).eval()
     _state.update(model=model, processor=processor, model_id=model_id,
-                  loading=False, gpu=device, model_type="florence")
-    # ROCm's HIP layer exposes the torch.cuda API - label it honestly in logs
+                  loading=False, gpu=device, model_type=model_type)
+    # ROCm's HIP layer exposes the torch.cuda API - label it honestly in logs.
     label = f"{device} (AMD ROCm)" if device == "cuda" and getattr(torch.version, "hip", None) else device
-    db.log(f"Caption model ready on {label} in {time.time()-t0:.1f}s | VRAM: {torch.cuda.memory_allocated()/1e9:.2f} GB")
-
-def _load_qwen_model(model_id: str):
-    """Load Qwen2.5-VL model for higher quality detailed captions."""
-    global _worker
-    import torch
-    from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
-    t0 = time.time()
-    db.log(f"Loading Qwen-VL caption model {model_id} ...")
-    processor = AutoProcessor.from_pretrained(model_id, trust_remote_code=True)
-    model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-        model_id, trust_remote_code=True,
-        torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model.to(device).eval()
-    _state.update(model=model, processor=processor, model_id=model_id,
-                  loading=False, gpu=device, model_type="qwen")
-    label = f"{device} (AMD ROCm)" if device == "cuda" and getattr(torch.version, "hip", None) else device
-    db.log(f"Qwen-VL caption model ready on {label} in {time.time()-t0:.1f}s | VRAM: {torch.cuda.memory_allocated()/1e9:.2f} GB")
+    memory = f" | VRAM: {torch.cuda.memory_allocated()/1e9:.2f} GB" if device == "cuda" else ""
+    db.log(f"Caption model ready on {label} in {time.time()-t0:.1f}s{memory}")
 
 def _ensure_model(model_id: str):
     if _state["loading"]:
         return
     if _state["model"] is not None and _state["model_id"] == model_id:
         return
+    # Release the previous model before loading another one. In particular, a
+    # failed model switch must not leave the old model occupying VRAM.
+    if _state["model"] is not None:
+        _state.update(model=None, processor=None, model_id=None, gpu="none")
+        import gc
+        gc.collect()
+        if "torch" in sys.modules:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
     _state["loading"] = True
     try:
-        # Use Qwen for detailed captions if requested, otherwise Florence-2
-        if 'qwen' in model_id.lower():
-            _load_qwen_model(model_id)
-        else:
-            _load_model(model_id)
+        _load_model(model_id)
     finally:
         _state["loading"] = False
 
@@ -126,7 +108,16 @@ def _run_worker():
         try:
             _handle(task)
         except Exception as e:
-            db.log(f"caption worker error: {e}")
+            # Never leave a job looking queued/running forever. The detailed
+            # traceback goes to app.log; the actionable message goes to the UI.
+            import traceback
+            db.log(f"caption worker error:\n{traceback.format_exc()}")
+            msg = (str(e).strip() or e.__class__.__name__)[:500]
+            label = "NSFW rating" if task[4] == "nsfw" else "Captioning"
+            try:
+                db.job_finish(task[0], status="error", message=f"{label} failed: {msg}")
+            except Exception as db_error:
+                db.log(f"could not update failed job {task[0]}: {db_error}")
         finally:
             _q.task_done()
 
@@ -135,91 +126,88 @@ def _handle(task):
     if kind == "nsfw":
         _run_nsfw(job_id, ids)
         return
+    db.job_update(job_id, message=f"Loading model: {model_id} (first use downloads it)")
     _ensure_model(model_id)
     model, processor = _state["model"], _state["processor"]
     if model is None:
-        db.job_finish(job_id, status="error", message="model load failed")
+        db.job_finish(job_id, status="error", message="Model load failed; see app.log")
         return
+    db.job_update(job_id, message=f"Captioning with {model_id} on {_state['gpu']}")
     import torch
+    from PIL import Image
     conn = db.get_db()
-    # Determine which model family we're using
-    is_qwen = 'qwen' in model_id.lower()
-    # Get custom caption prompt from settings, or use default
+    # The custom prompt is a real system prompt for every supported model.
     custom_prompt = db.get_setting("caption_prompt", "")
     if not custom_prompt:
-        custom_prompt = "Describe this image in detail, focusing on: characters, scene, colors, composition, style, image quality, and artistic elements."
-    task_prompt = {"caption": "<CAPTION>", "detailed": "<MORE_DETAILED_CAPTION>"}.get(mode, "<CAPTION>")
+        custom_prompt = ("You are an image captioning assistant. Focus on characters, "
+                         "scene, colors, composition, style, image quality, and artistic elements.")
     do_tags = mode == "tags"
     done = 0
+    succeeded = 0
+    failed = 0
     for img_id in ids:
         row = conn.execute("SELECT path, caption FROM images WHERE id=?", (img_id,)).fetchone()
         if row is None:
+            done += 1
+            failed += 1
+            db.job_update(job_id, done=done)
             continue
         path = row["path"]
         try:
-            from PIL import Image
-            import re
             text, tags = None, None
             with Image.open(path) as im:
                 im = im.convert("RGB")
                 label, score = _classify_nsfw(_ensure_nsfw(), im)  # rate every image
-                im.thumbnail((768, 768))  # enough for most models, saves time
-                
-                if is_qwen:
-                    # Qwen2.5-VL uses chat template with proper conversation format
-                    if do_tags:
-                        # Simpler prompt for tags
-                        messages = [{
-                            "role": "user",
-                            "content": [
-                                {"type": "image", "image": im},
-                                {"type": "text", "text": "List the key subjects, objects, and scene elements in this image as a comma-separated list."}
-                            ]
-                        }]
-                    else:
-                        # User-editable system prompt from settings (Qwen path)
-                        messages = [
-                            {"role": "system", "content": custom_prompt},
-                            {"role": "user", "content": [
-                                {"type": "image", "image": im},
-                                {"type": "text", "text": custom_prompt}]}]
-                    
-                    inputs = processor(text=messages, images=im, return_tensors="pt", padding=True)
-                    inputs = {k: (v.half().to(_state["gpu"]) if v.is_floating_point() else v.to(_state["gpu"]))
-                              for k, v in inputs.items()}
-                    max_tok = int(db.get_setting("caption_max_tokens", "") or 256)
-                    with torch.inference_mode():
-                        gen = model.generate(**inputs, max_new_tokens=max_tok, num_beams=1, do_sample=False)
-                    gen = gen[:, inputs["input_ids"].shape[1]:]  # drop prompt tokens
-                    text = processor.batch_decode(gen, skip_special_tokens=True)[0].strip()
-                    # Clean up any prompt artifacts or control tokens
-                    text = re.sub(r'<\|.*?\|>', '', text).strip()
-                else:
-                    # Florence-2 path (original)
-                    inputs = processor(images=im, text=task_prompt, return_tensors="pt")
-                    inputs = {k: (v.half().to(_state["gpu"]) if k == "pixel_values" else v.to(_state["gpu"]))
-                              for k, v in inputs.items()}
-                    with torch.inference_mode():
-                        gen = model.generate(**inputs, max_new_tokens=128 if mode == "detailed" else 40,
-                                             num_beams=1, do_sample=False)
-                    text = processor.batch_decode(gen, skip_special_tokens=True)[0].strip()
-                    # strip the task token if echoed back
-                    for tok in ("<CAPTION>", "<DETAILED_CAPTION>", "<MORE_DETAILED_CAPTION>", "<OPEN_VOCABULARY_DETECTION>"):
-                        text = text.replace(tok, "").strip()
+                im.thumbnail((768, 768))  # processor also caps total pixels
+
                 if do_tags:
-                    inputs = processor(images=im, text="<OPEN_VOCABULARY_DETECTION>", return_tensors="pt")
-                    inputs = {k: (v.half().to(_state["gpu"]) if k == "pixel_values" else v.to(_state["gpu"]))
-                              for k, v in inputs.items()}
-                    with torch.inference_mode():
-                        gen = model.generate(**inputs, max_new_tokens=96, num_beams=1, do_sample=False)
-                    det = processor.batch_decode(gen, skip_special_tokens=True)[0]
-                    found = re.findall(r"\{[^}]*?\}", det)
-                    words = set()
-                    for f in found:
-                        parts = f.split(":")
-                        if len(parts) > 1:
-                            words.update(w.strip(' "') for w in parts[1].split(",") if w.strip(' "'))
-                    tags = ",".join(sorted(words))[:500] or None
+                    system_prompt = "You are an image tagging assistant. Return only a comma-separated list."
+                    user_prompt = ("List 5 to 10 key subjects, objects, and scene elements as short tags. "
+                                   "Output ONLY comma-separated tags, with no sentences or explanation. "
+                                   "Example: house, sun, sky, grass")
+                else:
+                    system_prompt = custom_prompt
+                    user_prompt = ("Write one concise caption for this image." if mode == "caption"
+                                   else "Describe this image in detail.")
+                if _state["model_type"] == "smolvlm":
+                    # SmolVLM2's chat template has no system role. Put the
+                    # complete instruction in its user turn instead of dropping it.
+                    messages = [{"role": "user", "content": [
+                        {"type": "image", "image": im},
+                        {"type": "text", "text": f"{system_prompt}\n{user_prompt}"},
+                    ]}]
+                else:
+                    messages = [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": [
+                            {"type": "image", "image": im},
+                            {"type": "text", "text": user_prompt},
+                        ]},
+                    ]
+                inputs = processor.apply_chat_template(
+                    messages, tokenize=True, add_generation_prompt=True,
+                    return_dict=True, return_tensors="pt")
+                inputs = {
+                    k: (v.to(_state["gpu"], dtype=model.dtype) if v.is_floating_point()
+                        else v.to(_state["gpu"]))
+                    for k, v in inputs.items()
+                }
+                max_tok = 96 if do_tags else int(db.get_setting("caption_max_tokens", "") or 256)
+                with torch.inference_mode():
+                    generated = model.generate(
+                        **inputs, max_new_tokens=max_tok, num_beams=1, do_sample=False)
+                generated = [
+                    out_ids[len(in_ids):]
+                    for in_ids, out_ids in zip(inputs["input_ids"], generated)
+                ]
+                text = processor.batch_decode(
+                    generated, skip_special_tokens=True,
+                    clean_up_tokenization_spaces=False)[0].strip()
+                text = re.sub(r'<\|.*?\|>', '', text).strip()
+                if not text:
+                    raise RuntimeError("The model returned an empty caption")
+                if do_tags:
+                    tags = text.replace("\n", ",")[:500] or None
             if tags is not None:
                 conn.execute("UPDATE images SET caption=?, tags=?, nsfw=?, nsfw_score=? WHERE id=?",
                              (text, tags, label, score, img_id))
@@ -227,12 +215,18 @@ def _handle(task):
                 conn.execute("UPDATE images SET caption=?, nsfw=?, nsfw_score=? WHERE id=?",
                              (text, label, score, img_id))
             conn.commit()
+            succeeded += 1
         except Exception as e:
+            failed += 1
             db.log(f"caption failed id={img_id}: {e}")
         done += 1
-        if done % 10 == 0:
-            db.job_update(job_id, done=done)
-    db.job_finish(job_id, message=f"Captioned {done} images ({mode})")
+        # Caption inference is slow enough that a small SQLite update per image
+        # is negligible, and it gives the user continuous, truthful progress.
+        db.job_update(job_id, done=done)
+    message = f"Captioned {succeeded} images ({mode})"
+    if failed:
+        message += f"; {failed} failed"
+    db.job_finish(job_id, status="error" if failed and not succeeded else "done", message=message)
 
 def _run_nsfw(job_id: int, ids: list[int]):
     """Classify-only job: rate images NSFW/SFW without touching captions."""
@@ -268,8 +262,8 @@ def enqueue_caption(ids: list[int], mode: str = "caption",
                     model_id: str | None = None, kind: str = "caption") -> int:
     """Queue a caption job. mode: caption | detailed | tags. Returns job id."""
     global _worker
-    if not model_id:
-        model_id = db.get_setting("caption_model", "") or config.CAPTION_MODEL_DEFAULT
+    model_id = config.normalize_caption_model(
+        model_id or db.get_setting("caption_model", ""))
     with _lock:
         if _worker is None or not _worker.is_alive():
             _worker = threading.Thread(target=_run_worker, daemon=True, name="sim-caption")

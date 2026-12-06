@@ -173,17 +173,20 @@ The flow:
 3. **Detect the GPU.** Asks WMI (`Win32_VideoController`) for the graphics
    card names. Three outcomes:
    - NVIDIA (NVIDIA/GeForce/RTX/GTX/Quadro) → **CUDA mode**
-   - AMD card on the official ROCm support list (RX 9070 / 9070 XT / 9060 XT,
-     RX 7900 XTX, PRO W7900, AI PRO R9700, Ryzen AI iGPUs 890M/880M/8050S/
-     8060S) → **ROCm mode**
+   - AMD card with ROCm wheels: AMD's validated list (RX 9070 / 9070 XT /
+     9060 XT, RX 7900 XTX, PRO W7900, AI PRO R9700, Ryzen AI iGPUs 890M/880M/
+     8050S/8060S) plus the rest of the RX 7000 family (RX 7900 XT / GRE,
+     RX 7800 XT, RX 7700 XT, RX 7600 / 7600 XT and laptop M/S variants),
+     contributed in PR #5 → **ROCm mode**
    - anything else (older AMD, Intel, none) → **CPU mode**
    (WMI works even when `nvidia-smi` is not on PATH — verified on the dev
    machine, an RTX 5090 Laptop.)
 4. **Create the venv** in the install folder and `pip install -r requirements.txt`.
 5. **PyTorch, right flavor:**
-   - NVIDIA → `pip install torch --index-url https://download.pytorch.org/whl/cu128`
+   - NVIDIA → `pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128`
      (the CUDA 12.8 build — must use `--index-url`, not `--extra-index-url`,
-     or pip grabs the CPU wheel from PyPI)
+     or pip grabs the CPU wheel from PyPI). `torchvision` is required by
+     Qwen3-VL's image/video processor, so it is installed explicitly.
    - supported AMD → **official AMD ROCm 7.2.1 wheels** from
      `repo.radeon.com/rocm/windows/rocm-rel-7.2.1/`: first the four ROCm SDK
      packages, then `torch-2.9.1+rocm7.2.1` + `torchvision` (exact wheel URLs,
@@ -191,19 +194,41 @@ The flow:
      - these wheels are **cp312 only**, so AMD mode installs Python 3.12 even
        if the PC has e.g. 3.13 already
      - they need **Adrenalin driver 26.2.2+** — the bootstrap warns about this
-   - otherwise → `... /whl/cpu` (~200 MB instead of ~3 GB)
-6. **Self-check.** After a GPU install it actually runs
-   `import torch; torch.cuda.is_available()` (on ROCm the HIP layer exposes
-   the same `torch.cuda` API, so **the app code needs zero changes** — the same
-   check and the same `model.to("cuda")` work on both vendors). If the check
-   fails (e.g. too-old driver), it force-reinstalls the CPU build — the app
-   always ends up working.
+   - otherwise → matching `torch` + `torchvision` from `... /whl/cpu`
+6. **Caption dependencies are pinned and self-checked.** The installer selects
+   `transformers==5.26.0`, with native `Qwen3VLForConditionalGeneration` and
+   `SmolVLMForConditionalGeneration` support for all six checkpoints. Florence
+   and its `trust_remote_code` dependency are removed entirely. The loader uses
+   PyTorch SDPA (no separate FlashAttention install), BF16 where supported,
+   FP16 on other GPUs and FP32 on CPU. Qwen uses a 768 × 768 total-pixel
+   processor budget; all incoming images are also thumbnail-capped for speed.
+   SmolVLM additionally requires `num2words` (and its `docopt` dependency),
+   which the bootstrap installs and import-checks. SmolVLM2's chat template
+   has no system role, so the loader combines the system and user instructions
+   in its user turn rather than silently losing the custom prompt. After a GPU
+   install the bootstrap also runs `import torch; torch.cuda.is_available()`
+   (on ROCm the HIP layer exposes the same `torch.cuda` API, so **the app code
+   needs zero changes** — the same check and the same `model.to("cuda")` work
+   on both vendors). If the GPU check fails (e.g. too-old driver), it
+   force-reinstalls the CPU build.
 7. Writes `install-info.json` (what was installed, which mode) and
    `install.log` (full transcript) next to the app.
 
+The six selectable models are `huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated`
+(default), its 4B counterpart, `internlm/CapRL-Qwen3VL-2B`,
+`internlm/CapRL-Qwen3VL-4B`, `HuggingFaceTB/SmolVLM2-256M-Video-Instruct`,
+and `HuggingFaceTB/SmolVLM2-500M-Video-Instruct`. The SmolVLM choices target
+fast bulk tagging and lightweight captions on low-memory machines. Models
+download from Hugging Face only on first caption use, not during setup.
+`sim/config.py` sets `HF_HOME` to `<install>\data\models`, keeping caches beside
+the user's library. Existing Florence/Qwen2.5 settings are automatically
+mapped to the new models.
+
 The script is **idempotent**: if anything fails halfway (laptop lid closed,
 wifi dropped), running the installer again just resumes — existing venv and
-packages are reused.
+packages are reused. Rerunning this version also repairs older installations:
+it adds missing torchvision and replaces the incompatible Transformers 4.51.3
+pin without touching the user's library.
 
 ### Failure behavior (small but important)
 On error it logs, prints a friendly message and waits 30 seconds instead of
@@ -268,6 +293,41 @@ Or compile by hand:
    opens the browser — no crash.
 5. **Silent uninstall**: verified program files and shortcuts are removed and
    the `data\` folder survives.
+6. **Caption failure regression test** (`tests/test_caption_worker.py`): a
+   simulated model-load exception changes the job to `error` and exposes the
+   actual reason in the UI instead of leaving it queued forever.
+7. **Real CUDA integration tests** on an RTX 5090 Laptop GPU with torch
+   2.11.0+cu128, torchvision 0.26.0+cu128 and Transformers 5.26.0:
+   - Huihui Qwen3-VL 2B generated a correct first-use detailed caption
+     (model ready in 88.2 s, 4.26 GB VRAM).
+   - CapRL Qwen3VL 2B generated a correct first-use detailed caption
+     (model ready in 88.9 s, 4.26 GB VRAM).
+   - Huihui Qwen3-VL 4B generated a correct first-use detailed caption
+     (model ready in 146.5 s, 8.93 GB VRAM).
+   - Huihui 2B tags mode returned `house, sun, sky, ground` for the synthetic
+     test image; its cached model loaded in 8.7 s. A second caption run after
+     the shared-loader change also passed (cached load 6.7 s).
+   - SmolVLM2 256M completed first-use tagging (22.3 s model load, 0.52 GB
+     VRAM) and returned `house, sun, sky, grass`; cached loading took 4.1 s.
+   - SmolVLM2 500M generated the accurate caption `A simple house with a brown
+     roof and a yellow sun in the sky.` First-use loading took 32.1 s with
+     1.04 GB VRAM. Both 256M and 500M returned clean comma-separated tags.
+     The tests caught SmolVLM's required `num2words` dependency and its lack
+     of a system chat role; both are now handled and covered by these runs.
+   - The NSFW classifier loaded successfully using the installation's
+     `HF_HOME` and returned `normal` with 0.9908 confidence on the test image.
+   The tests also verified live `Loading model` → `Captioning` → `Done` job
+   progress and correct visible errors after a simulated worker failure.
+   They use an isolated test library, never the user's database. CapRL 4B has
+   not been tested on physical hardware. The local machine has no AMD GPU;
+   PR #5's contributor reports successful ROCm initialization, FP16 rocBLAS
+   matrix multiplication and MIOpen convolution on an RX 7800 XT. The expanded
+   detection was regression-tested with 16 accepted GPU names and 4 CPU-only
+   names; the existing runtime self-check remains the final hardware safeguard.
+   To repeat a GPU test:
+   ```
+   .venv\Scripts\python.exe tests\test_caption_gpu.py huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated detailed
+   ```
 
 ---
 

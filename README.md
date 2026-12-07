@@ -94,31 +94,7 @@ Requires Python 3.10+. Use `install.bat --gpu` / `--core` for non-interactive
 installation. The source app uses its own `data` directory; set `SIM_HOME` to
 choose another library location.
 
-## 📁 Repository layout
 
-```
-sim/                 the application (FastAPI + SQLite + vanilla JS UI)
-  audio.py           generated music-note artwork for audio thumbnails
-  static/            web UI (HTML/CSS/JS, themes, translations, artwork)
-tests/               smoke, real-media, caption-worker and browser regressions
-installer/           Windows installer toolchain
-  setup.iss          Inno Setup script (stage 1: wizard, files, shortcuts)
-  bootstrap.ps1      runtime provisioning (stage 2: Python, torch, GPU detect)
-  BUILD.md           full build documentation - learn how the .exe is made
-  RELEASE-NOTES.md   release page draft + upload checklist
-docs/                feature notes
-run.py / run.bat     launcher (dev: SIM_HOME env var selects the library)
-```
-
-## 🔨 Build the Windows installer
-
-```bat
-installer\build_installer.bat
-```
-
-Auto-installs Inno Setup 6 on first run, then compiles `dist\SIM-v2-Setup-*.exe`.
-See [installer/BUILD.md](installer/BUILD.md) for the complete walkthrough,
-verification results and the current installer SHA-256.
 
 ## ⚖️ License
 

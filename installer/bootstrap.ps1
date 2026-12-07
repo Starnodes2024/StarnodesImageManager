@@ -175,12 +175,13 @@ Pip @("-r", (Join-Path $AppDir "requirements.txt")) "core dependencies"
 
 # ----------------------------------------------------------------- 5. AI stack
 $torchFlavor = "none"
+$sageStatus = "not-installed"
 if ($Mode -ne "core") {
     if ($Mode -eq "gpu") {
         Write-Host ""
         Log "Installing PyTorch with CUDA 12.8 - this is a large download (several GB)." "Yellow"
         Log "Depending on your connection this can take 10-30 minutes. Please keep this window open." "Yellow"
-        Pip @("torch", "torchvision", "--index-url", "https://download.pytorch.org/whl/cu128") "PyTorch + torchvision (CUDA 12.8)"
+        Pip @("torch==2.11.0", "torchvision==0.26.0", "--index-url", "https://download.pytorch.org/whl/cu128") "PyTorch 2.11.0 + torchvision 0.26.0 (CUDA 12.8)"
         $torchFlavor = "cu128"
         # sanity check: the CUDA wheel must import AND see the GPU; else fall back to CPU
         $chk = & $VenvPy -c "import torch;print('ok' if torch.cuda.is_available() else 'nocuda')" 2>$null
@@ -224,6 +225,42 @@ if ($Mode -ne "core") {
         Fail "The AI captioning dependencies could not be imported."
     }
     Log "AI captioning dependencies verified ($aiChk, $torchFlavor). Models download on first use." "Green"
+
+    # Optional SageAttention: install only the exact Windows wheel tested with
+    # Python 3.12 + torch 2.11/CUDA 12.8. AMD, CPU and other Python versions
+    # stay on SDPA; no torch downgrade and no mandatory Sage dependency.
+    $venvPyVer = & $VenvPy -c "import sys;print('%d.%d'%sys.version_info[:2])"
+    if ($torchFlavor -eq "cu128" -and $venvPyVer -eq "3.12") {
+        $sageCapable = & $VenvPy -c "import torch;print('ok' if torch.cuda.is_available() and torch.cuda.get_device_capability(0)>=(7,5) else 'no')" 2>$null
+        if ($sageCapable -eq "ok") {
+            $sageUrl = "https://github.com/woct0rdho/SageAttention/releases/download/v2.2.0-windows.post6/sageattention-2.2.0%2Bcu128torch2.10.0andhigher.post6-cp310-abi3-win_amd64.whl"
+            $sageSha = "103E06DF49486DAA87C3338BF2490ADA2B074DA1422F2B90566A8F2F81A6B76E"
+            $sageWheel = Join-Path $env:TEMP "sim2-sageattention-2.2.0.win_amd64.whl"
+            try {
+                Log "Downloading optional SageAttention for this NVIDIA GPU ..." "Yellow"
+                Invoke-WebRequest -Uri $sageUrl -OutFile $sageWheel -UseBasicParsing
+                $actualSageSha = (Get-FileHash -Path $sageWheel -Algorithm SHA256).Hash
+                if ($actualSageSha -ne $sageSha) { throw "SageAttention wheel SHA-256 mismatch" }
+                & $VenvPy -m pip install --disable-pip-version-check --no-cache-dir $sageWheel "triton-windows==3.6.0.post26"
+                if ($LASTEXITCODE -ne 0) { throw "optional SageAttention pip install failed" }
+                $sageChk = & $VenvPy -c "import torch;from sageattention import sageattn;q=torch.randn(1,4,32,64,device='cuda',dtype=torch.float16);o=sageattn(q,q,q);torch.cuda.synchronize();assert torch.isfinite(o).all();print('ok')" 2>&1
+                if ($LASTEXITCODE -ne 0 -or $sageChk -notmatch "ok") { throw "SageAttention kernel self-check failed: $sageChk" }
+                $sageStatus = "installed-and-kernel-tested"
+                Log "SageAttention installed and CUDA kernel verified. Enable it in Settings; SDPA remains the default." "Green"
+            } catch {
+                $sageStatus = "optional-install-failed-sdpa-active"
+                Log "Optional SageAttention was not enabled: $_" "Yellow"
+                Log "Setup will continue normally with SDPA attention." "Yellow"
+            }
+            Remove-Item $sageWheel -ErrorAction SilentlyContinue
+        } else {
+            $sageStatus = "unsupported-nvidia-gpu-sdpa-active"
+            Log "This NVIDIA GPU does not support the tested SageAttention path; SDPA remains active." "Yellow"
+        }
+    } else {
+        $sageStatus = "not-applicable-sdpa-active"
+        Log "SageAttention skipped (requires Python 3.12 + NVIDIA CUDA); SDPA remains active."
+    }
 } else {
     Log "Core install: AI captioning skipped (can be added later by re-running setup)." "Yellow"
 }
@@ -236,6 +273,7 @@ $info = @{
     python      = $PyVer
     mode        = $Mode
     torch       = $torchFlavor
+    sageAttention = $sageStatus
     gpu         = $gpuInfo
 } | ConvertTo-Json
 Set-Content -Path $InfoFile -Value $info -Encoding UTF8

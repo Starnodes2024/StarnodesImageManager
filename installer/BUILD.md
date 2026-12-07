@@ -1,6 +1,6 @@
 # How the SIM v2 Windows installer is built
 
-This document explains **exactly** how `dist/SIM-v2-Setup-2.0.0.exe` is created —
+This document explains **exactly** how `dist/SIM-v2-Setup-2.2.0.exe` is created —
 written for learning, not just for rebuilding. Read it top to bottom once and
 you'll understand the whole pipeline.
 
@@ -12,7 +12,7 @@ The setup .exe is only ~4 MB. It does **not** contain Python, PyTorch or the AI
 models (that would be 7+ GB). Instead it's a two-stage design:
 
 ```
-SIM-v2-Setup-2.0.0.exe          bootstrap.ps1 (runs at install time)
+SIM-v2-Setup-2.2.0.exe          bootstrap.ps1 (runs at install time)
 ┌──────────────────────────┐    ┌───────────────────────────────────────┐
 │ 1. Shows license (EULA)  │    │ 5. Finds Python 3.10+ (or downloads   │
 │ 2. Lets you pick options │ -> │    and installs Python 3.12 per-user) │
@@ -183,9 +183,10 @@ The flow:
    machine, an RTX 5090 Laptop.)
 4. **Create the venv** in the install folder and `pip install -r requirements.txt`.
 5. **PyTorch, right flavor:**
-   - NVIDIA → `pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128`
-     (the CUDA 12.8 build — must use `--index-url`, not `--extra-index-url`,
-     or pip grabs the CPU wheel from PyPI). `torchvision` is required by
+   - NVIDIA → `pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128`.
+     These exact CUDA 12.8 versions match the versions used by the real GPU
+     tests. `--index-url`, not `--extra-index-url`, is required so pip cannot
+     silently select the CPU wheel from PyPI. `torchvision` is required by
      Qwen3-VL's image/video processor, so it is installed explicitly.
    - supported AMD → **official AMD ROCm 7.2.1 wheels** from
      `repo.radeon.com/rocm/windows/rocm-rel-7.2.1/`: first the four ROCm SDK
@@ -199,20 +200,57 @@ The flow:
    `transformers==5.26.0`, with native `Qwen3VLForConditionalGeneration` and
    `SmolVLMForConditionalGeneration` support for all six checkpoints. Florence
    and its `trust_remote_code` dependency are removed entirely. The loader uses
-   PyTorch SDPA (no separate FlashAttention install), BF16 where supported,
-   FP16 on other GPUs and FP32 on CPU. Qwen uses a 768 × 768 total-pixel
-   processor budget; all incoming images are also thumbnail-capped for speed.
-   SmolVLM additionally requires `num2words` (and its `docopt` dependency),
-   which the bootstrap installs and import-checks. SmolVLM2's chat template
-   has no system role, so the loader combines the system and user instructions
-   in its user turn rather than silently losing the custom prompt. After a GPU
-   install the bootstrap also runs `import torch; torch.cuda.is_available()`
-   (on ROCm the HIP layer exposes the same `torch.cuda` API, so **the app code
-   needs zero changes** — the same check and the same `model.to("cuda")` work
-   on both vendors). If the GPU check fails (e.g. too-old driver), it
-   force-reinstalls the CPU build.
-7. Writes `install-info.json` (what was installed, which mode) and
-   `install.log` (full transcript) next to the app.
+   PyTorch SDPA by default (no separate FlashAttention install), BF16 where
+   supported, FP16 on other GPUs and FP32 on CPU. Qwen uses a 768 × 768
+   total-pixel processor budget; all incoming images are also thumbnail-capped
+   for speed. SmolVLM additionally requires `num2words` (and its `docopt`
+   dependency), which the bootstrap installs and import-checks. SmolVLM2's chat
+   template has no system role, so the loader combines the system and user
+   instructions in its user turn rather than silently losing the custom prompt.
+   After a GPU install the bootstrap also runs
+   `import torch; torch.cuda.is_available()` (on ROCm the HIP layer exposes the
+   same `torch.cuda` API, so **the app code needs zero changes** — the same check
+   and the same `model.to("cuda")` work on both vendors). If the GPU check fails
+   (e.g. too-old driver), it force-reinstalls the CPU build.
+7. **SageAttention is optional, checked and non-fatal.** Only a working NVIDIA
+   CUDA 12.8 installation with venv Python 3.12 and compute capability 7.5 or
+   newer enters this path. The bootstrap downloads SageAttention 2.2.0 from
+   `woct0rdho/SageAttention` release `v2.2.0-windows.post6`, using the
+   `cp310-abi3-win_amd64` wheel marked for torch 2.10 and higher. Before pip sees
+   it, the file must match SHA-256
+   `103E06DF49486DAA87C3338BF2490ADA2B074DA1422F2B90566A8F2F81A6B76E`.
+   It then installs that local wheel plus `triton-windows==3.6.0.post26` and
+   executes a small real FP16 CUDA attention kernel. Download, hash, pip or
+   kernel failure only logs a warning and leaves SDPA active; setup does not
+   fail, torch is never downgraded, and AMD/CPU/other-Python installs skip the
+   path entirely. The user enables Sage in Settings; SDPA remains the default,
+   and the app validates the kernel again and falls back safely if necessary.
+8. **Video and audio support is self-contained.** `requirements.txt` pins
+   `imageio-ffmpeg==0.8.2`, which supplies the FFmpeg executable used to probe
+   video dimensions and extract a real frame near one second (retrying at zero).
+   No separate FFmpeg installation is required. The bundled executable and its
+   GPL-3.0 license/source directions are included in the installer. Videos use
+   real-frame WebP thumbnails; WAV, MP3, FLAC and OPUS use scalable music-note
+   artwork drawn locally with Pillow in `sim/audio.py`. Both use byte-range
+   playback and native media controls. AI captioning and NSFW classification
+   remain image-only. Playback still depends on local WebView2 codecs.
+9. **The folder tree and rename are application code, not installer steps.**
+   `app.js` builds the tree from the existing `folders` rows, calculates recursive
+   media totals, sorts each level largest-first and starts roots collapsed. The
+   rename API validates one Windows folder name, rejects links, protected roots,
+   collisions, active scans and Trash references, then renames on disk and updates
+   every descendant folder/media path in SQLite. Media IDs and cached thumbnails
+   stay unchanged. A database failure rolls back the disk rename; Housekeeping
+   undo-journal paths are refreshed afterward.
+10. **Removal and refresh safeguards remain explicit.** Folder removal defaults
+    to library-only. Permanent disk deletion requires an exact full-path
+    confirmation, a second UI confirmation, protected-location checks and no
+    active overlapping scan. Disk deletion happens before database deletion so
+    a filesystem error leaves the library record intact. Large deletes are
+    chunked at 500 IDs. Fresh grid totals, immediate post-import refreshes and
+    changed-file thumbnail regeneration fix the stale UI behavior.
+11. Writes `install-info.json` (including `sageAttention`, the selected mode and
+    torch flavor) and `install.log` (full transcript) next to the app.
 
 The six selectable models are `huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated`
 (default), its 4B counterpart, `internlm/CapRL-Qwen3VL-2B`,
@@ -267,7 +305,7 @@ What it does:
 2. If missing: downloads Inno Setup 6.7.4 from the official GitHub releases
    (`github.com/jrsoftware/issrc/releases`) and installs it **per-user,
    silently** (`/VERYSILENT /CURRENTUSER`) — again, no admin needed.
-3. Compiles `setup.iss` → `dist\SIM-v2-Setup-2.0.0.exe`.
+3. Compiles `setup.iss` → `dist\SIM-v2-Setup-2.2.0.exe`.
 
 Or compile by hand:
 ```bat
@@ -278,26 +316,42 @@ Or compile by hand:
 
 ## How it was tested
 
-1. **Syntax check** of the PowerShell bootstrap with `PSParser::Tokenize`
-   (this caught the PowerShell 7-only ternary operator — 5.1 would have failed
-   on end-user machines).
-2. **Silent end-to-end install** into a scratch folder:
-   ```
-   SIM-v2-Setup-2.0.0.exe /VERYSILENT /NORESTART /DIR="..." /TASKS=""
-   ```
-   (with the AI task off, so the test only downloads ~10 MB, not gigabytes)
-3. Launched the installed app and verified: API answers on
-   `http://127.0.0.1:8420`, UI returns HTTP 200, fresh empty library created in
-   `<install>\data\` (not the old dev database).
-4. **Double-launch test**: second start detects the running instance and just
-   opens the browser — no crash.
-5. **Silent uninstall**: verified program files and shortcuts are removed and
-   the `data\` folder survives.
-6. **Caption failure regression test** (`tests/test_caption_worker.py`): a
-   simulated model-load exception changes the job to `error` and exposes the
-   actual reason in the UI instead of leaving it queued forever.
-7. **Real CUDA integration tests** on an RTX 5090 Laptop GPU with torch
-   2.11.0+cu128, torchvision 0.26.0+cu128 and Transformers 5.26.0:
+1. **PowerShell 5.1 parser check:** `PSParser::Tokenize` parsed the final
+   2.2.0 bootstrap with zero syntax errors. This matters because PowerShell 7
+   syntax can otherwise look fine on a development machine and fail on a user's
+   Windows 10/11 PowerShell 5.1.
+2. **Inno Setup compilation:** Inno Setup 6.7.4 successfully compiled the final
+   script to `dist\SIM-v2-Setup-2.2.0.exe` (4,071,691 bytes), including the new
+   `sim/audio.py`, folder-tree UI, safe-rename API and all license files. The
+   resulting SHA-256 is
+   `CB319D1095F8C23DF91868E3DE3FDFC5AEF6EEA81F0D3FAE69E73C0A4149EB85`.
+3. **Media/folder regression test** (`tests/test_media_folders.py`) passed using
+   real MP4, WAV, MP3, FLAC and OPUS files generated by the bundled FFmpeg. It
+   verified 320 × 240 video dimensions, real-frame and generated audio WebP
+   thumbnails, audio/video MIME types and HTTP 206 range responses, changed-file
+   thumbnail regeneration, image-only AI jobs and 500+ ID chunking. A nested
+   on-disk rename remapped all folder/media paths while preserving IDs and
+   thumbnails. Invalid names, collisions, protected roots, Trash references and
+   active scans were rejected. Library-only removal, wrong-confirmation rejection,
+   exact-path permanent deletion and survival of an outside sentinel also passed.
+4. **Other automated regressions:** `tests/test_smoke.py` and
+   `tests/test_caption_worker.py` passed. The latter intentionally simulates a
+   `torchvision is missing` exception and verifies that the actual error becomes
+   visible instead of leaving the caption job queued forever. Python compilation,
+   `node --check sim/static/app.js` and all ten language JSON files also passed.
+5. **Real Chromium end-to-end test** (`tests/test_browser_ui.py`) passed against
+   an in-process uvicorn server, which was stopped afterward. It exercised initial
+   collapsed roots, largest-first ordering, recursive counts, nested expand/
+   collapse, right-click and top-bar renames, real on-disk path changes, Settings,
+   every main view, real WAV/MP3/FLAC/OPUS/WebM playback and player cleanup,
+   Housekeeping audio/video, add-folder refresh, both removal choices, fresh totals
+   and no-reload updates. Result: zero console errors, zero page errors and zero
+   HTTP errors/404s across 149 resources; no horizontal overflow and no top-bar
+   overflow at 1440 × 900. Playwright is installed only in the development
+   environment and is not a production requirement.
+6. **Earlier real CUDA integration tests** on an RTX 5090 Laptop GPU with torch
+   2.11.0+cu128, torchvision 0.26.0+cu128 and Transformers 5.26.0 passed during
+   2.1.0 development. They were not rerun for this media/UI-only 2.2.0 change:
    - Huihui Qwen3-VL 2B generated a correct first-use detailed caption
      (model ready in 88.2 s, 4.26 GB VRAM).
    - CapRL Qwen3VL 2B generated a correct first-use detailed caption
@@ -312,22 +366,33 @@ Or compile by hand:
    - SmolVLM2 500M generated the accurate caption `A simple house with a brown
      roof and a yellow sun in the sky.` First-use loading took 32.1 s with
      1.04 GB VRAM. Both 256M and 500M returned clean comma-separated tags.
-     The tests caught SmolVLM's required `num2words` dependency and its lack
-     of a system chat role; both are now handled and covered by these runs.
-   - The NSFW classifier loaded successfully using the installation's
-     `HF_HOME` and returned `normal` with 0.9908 confidence on the test image.
-   The tests also verified live `Loading model` → `Captioning` → `Done` job
-   progress and correct visible errors after a simulated worker failure.
-   They use an isolated test library, never the user's database. CapRL 4B has
-   not been tested on physical hardware. The local machine has no AMD GPU;
-   PR #5's contributor reports successful ROCm initialization, FP16 rocBLAS
-   matrix multiplication and MIOpen convolution on an RX 7800 XT. The expanded
-   detection was regression-tested with 16 accepted GPU names and 4 CPU-only
-   names; the existing runtime self-check remains the final hardware safeguard.
+   - The NSFW classifier returned `normal` with 0.9908 confidence on the test
+     image using the isolated test library's `HF_HOME`.
+   - The final SageAttention run used Huihui Qwen3-VL 2B with `attention: sage`,
+     4.26 GB VRAM and produced: `A simple house with a brown roof and red walls
+     stands on a green field under a light blue sky with a yellow sun.` This
+     verifies a real Sage kernel and model generation, not just an import. A
+     causal-mask defect found during testing was fixed by using `is_causal=None`
+     with fallback to the module's own setting. No Sage-versus-SDPA speedup was
+     measured, so none is claimed.
    To repeat a GPU test:
    ```
-   .venv\Scripts\python.exe tests\test_caption_gpu.py huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated detailed
+   .venv\Scripts\python.exe tests\test_caption_gpu.py huihui-ai/Huihui-Qwen3-VL-2B-Instruct-abliterated caption
    ```
+7. **Earlier installer baseline:** the 2.0.0 setup had previously passed a silent
+   core-only scratch install, API/UI launch, fresh `<install>\data` creation,
+   double-launch and silent uninstall/data-preservation checks. Those installer
+   lifecycle steps were **not rerun for 2.2.0**. Neither the core nor the full
+   multi-GB 2.2.0 GPU installer download path has been exercised end to end;
+   PowerShell syntax, Inno compilation and the application regressions passed.
+8. **Remaining hardware/model limits:** CapRL 4B has not been tested on physical
+   hardware. The local machine has no AMD GPU; PR #5's contributor reports
+   successful ROCm initialization, FP16 rocBLAS matrix multiplication and MIOpen
+   convolution on an RX 7800 XT. The expanded detection was regression-tested
+   with 16 accepted GPU names and 4 CPU-only names; the runtime self-check remains
+   the final hardware safeguard. WAV, MP3, FLAC, OPUS and WebM played in Chromium,
+   but audio/video playback still depends on each local WebView2 runtime and the
+   codecs inside a container; not every WebView2 installation was tested.
 
 ---
 
@@ -335,7 +400,7 @@ Or compile by hand:
 
 | Command | Effect |
 |---------|--------|
-| `SIM-v2-Setup-2.0.0.exe` | normal interactive install |
+| `SIM-v2-Setup-2.2.0.exe` | normal interactive install |
 | `... /VERYSILENT /NORESTART` | unattended install |
 | `... /DIR="D:\Apps\SIM"` | custom install folder |
 | `... /TASKS="desktopicon"` | preselect tasks (omit `ai` for core-only) |

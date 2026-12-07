@@ -20,6 +20,13 @@ class FolderIn(BaseModel):
     path: str
     deep: bool = True
 
+class RemoveFolderIn(BaseModel):
+    delete_files: bool = False
+    confirm_path: str = ""
+
+class RenameFolderIn(BaseModel):
+    name: str
+
 class PatchIn(BaseModel):
     ids: list[int]
     caption: str | None = None
@@ -38,7 +45,7 @@ class CaptionIn(BaseModel):
     mode: str = "caption"          # caption | detailed | tags
     model: str = ""                  # empty = settings/config default
 
-SETTING_KEYS = ("caption_prompt", "caption_model", "caption_max_tokens", "theme", "language")
+SETTING_KEYS = ("caption_prompt", "caption_model", "caption_max_tokens", "caption_attention", "theme", "language")
 
 class SettingIn(BaseModel):
     key: str
@@ -49,6 +56,11 @@ def get_settings():
     out = {k: db.get_setting(k, "") for k in SETTING_KEYS}
     # Transparently migrate Florence/Qwen2.5 selections from older installs.
     out["caption_model"] = config.normalize_caption_model(out["caption_model"])
+    out["caption_attention"] = out["caption_attention"] or "sdpa"
+    sage = captions.sage_status()
+    out["sage_available"] = sage["available"]
+    out["sage_message"] = sage["message"]
+    out["attention_active"] = captions._state.get("attention", "sdpa")
     return out
 
 @app.put("/api/settings")
@@ -56,6 +68,11 @@ def put_setting(body: SettingIn):
     if body.key not in SETTING_KEYS:
         raise HTTPException(400, f"unknown setting {body.key}")
     value = config.normalize_caption_model(body.value) if body.key == "caption_model" else body.value
+    if body.key == "caption_attention":
+        if value not in ("sdpa", "sage"):
+            raise HTTPException(400, "attention must be sdpa or sage")
+        if value == "sage" and not captions.sage_status()["available"]:
+            raise HTTPException(400, "SageAttention is not available on this installation; use SDPA")
     db.set_setting(body.key, value)
     return {"ok": True}
 
@@ -69,8 +86,9 @@ def nsfw_scan(body: NsfwScanIn):
     if not ids:
         ids = [r[0] for r in conn.execute(
             "SELECT id FROM images WHERE trashed=0 AND nsfw IS NULL ORDER BY id").fetchall()]
+    ids = captions.image_only_ids(ids)
     if not ids:
-        return {"queued": 0, "job": None, "message": "Nothing left to rate"}
+        return {"queued": 0, "job": None, "message": "Nothing left to rate (audio and videos are preview-only)"}
     job = captions.enqueue_nsfw(ids)
     return {"queued": len(ids), "job": job}
 
@@ -89,11 +107,11 @@ class ExportIn(BaseModel):
 _count_cache: dict = {}
 _COUNT_TTL = 5.0
 
-def _cached_count(conn, wsql: str, vals: list) -> int:
+def _cached_count(conn, wsql: str, vals: list, fresh: bool = False) -> int:
     key = (wsql, tuple(vals))
     now = time.time()
     ent = _count_cache.get(key)
-    if ent and now - ent[0] < _COUNT_TTL:
+    if not fresh and ent and now - ent[0] < _COUNT_TTL:
         return ent[1]
     n = conn.execute(f"SELECT COUNT(*) FROM images i{wsql}", vals).fetchone()[0]
     if len(_count_cache) > 128:
@@ -115,13 +133,16 @@ def list_images(
     sort: str = "newest",          # newest | oldest | largest | smallest | name | size
     limit: int = Query(60, le=240),
     cursor: str = "",
+    fresh: int = 0,
 ):
     conn = db.get_db()
     where, vals = [], []
     if view == "trashed":
         where.append("i.trashed=1")
     elif view == "uncaptioned":
-        where.append("i.trashed=0 AND (i.caption IS NULL OR i.caption='')")
+        excluded = ",".join("?" * len(config.NON_IMAGE_EXTS))
+        where.append(f"i.trashed=0 AND (i.caption IS NULL OR i.caption='') AND lower(i.ext) NOT IN ({excluded})")
+        vals.extend(sorted(config.NON_IMAGE_EXTS))
     elif view == "no_meta":
         where.append("i.trashed=0 AND i.gen_prompt IS NULL AND i.caption IS NULL")
     elif view == "large":
@@ -167,7 +188,7 @@ def list_images(
              "name": "i.name COLLATE NOCASE ASC"}.get(sort, "i.mtime DESC")
 
     wsql = (" WHERE " + " AND ".join(where)) if where else ""
-    total = _cached_count(conn, wsql, vals)
+    total = _cached_count(conn, wsql, vals, fresh=bool(fresh))
 
     if view == "duplicates":
         rows = _duplicate_rows(conn, vals, limit, cursor)
@@ -282,6 +303,181 @@ def add_folder(body: FolderIn):
     except Exception as e:
         raise HTTPException(400, str(e))
 
+
+def _path_within(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath((os.path.normcase(path), os.path.normcase(root))) == os.path.normcase(root)
+    except ValueError:
+        return False
+
+
+def _safe_folder_change_root(root: str, action: str) -> None:
+    """Reject drive roots, links and application/system folders before changes."""
+    if not os.path.isdir(root):
+        raise HTTPException(400, "Folder no longer exists on disk")
+    if os.path.islink(root) or (hasattr(os.path, "isjunction") and os.path.isjunction(root)):
+        raise HTTPException(400, f"Links and junctions cannot be {action}d")
+    drive_tail = os.path.splitdrive(root)[1].rstrip("\\/")
+    if not drive_tail:
+        raise HTTPException(400, f"A drive root cannot be {action}d")
+    protected = [os.path.realpath(config.HOME),
+                 os.path.realpath(os.path.join(os.path.dirname(__file__), "..")),
+                 os.path.realpath(os.path.expanduser("~")),
+                 os.path.realpath(os.environ.get("WINDIR", r"C:\Windows"))]
+    real_root = os.path.realpath(root)
+    for safe in protected:
+        # Ordinary media folders inside the profile remain valid. Only the
+        # protected directory itself or one of its ancestors is rejected.
+        if _path_within(safe, real_root):
+            raise HTTPException(400, f"Refusing to {action} protected location: {safe}")
+
+
+def _safe_disk_root(root: str) -> None:
+    """Refuse dangerous recursive deletes before touching anything on disk."""
+    _safe_folder_change_root(root, "delete")
+    # Do not recursively delete through directory links hidden inside the tree.
+    for dirpath, dirnames, _ in os.walk(root, followlinks=False):
+        for name in dirnames:
+            candidate = os.path.join(dirpath, name)
+            if os.path.islink(candidate) or (hasattr(os.path, "isjunction") and os.path.isjunction(candidate)):
+                raise HTTPException(400, f"Folder contains a link/junction; delete it manually: {candidate}")
+
+
+def _clean_folder_name(value: str) -> str:
+    """Validate one real Windows folder name, never a relative path."""
+    name = value.strip()
+    invalid = '<>:"/\\|?*'
+    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+                *(f"LPT{i}" for i in range(1, 10))}
+    if (not name or name in (".", "..") or len(name) > 128
+            or any(c in invalid or ord(c) < 32 for c in name)
+            or name.endswith((" ", ".")) or name.split(".")[0].upper() in reserved):
+        raise HTTPException(400, "Enter a valid folder name without path separators or reserved Windows names")
+    return name
+
+
+@app.post("/api/folders/{folder_id}/rename")
+def rename_folder(folder_id: int, body: RenameFolderIn):
+    """Rename on disk, then atomically remap every indexed descendant path."""
+    conn = db.get_db()
+    row = conn.execute("SELECT id,path FROM folders WHERE id=?", (folder_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Folder not found")
+    root = os.path.normpath(os.path.abspath(row["path"]))
+    if scanner.indexing_active(root):
+        raise HTTPException(409, "Wait for indexing to finish before renaming this folder")
+    _safe_folder_change_root(root, "rename")
+    name = _clean_folder_name(body.name)
+    new_root = os.path.join(os.path.dirname(root), name)
+    if os.path.normcase(new_root) == os.path.normcase(root):
+        raise HTTPException(400, "Choose a different folder name")
+    if os.path.lexists(new_root):
+        raise HTTPException(409, "A file or folder with that name already exists")
+
+    folder_rows = [dict(r) for r in conn.execute("SELECT id,path,name FROM folders").fetchall()
+                   if _path_within(os.path.abspath(r["path"]), root)]
+    folder_ids = [r["id"] for r in folder_rows]
+    media_rows = []
+    for start in range(0, len(folder_ids), 500):
+        chunk = folder_ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        media_rows.extend(dict(r) for r in conn.execute(
+            f"SELECT id,path,trashed FROM images WHERE folder_id IN ({marks})", chunk).fetchall())
+    if any(r["trashed"] for r in media_rows):
+        raise HTTPException(409, "Restore or permanently delete this folder's Trash items before renaming it")
+
+    def remapped(path: str) -> str:
+        rel = os.path.relpath(path, root)
+        return new_root if rel == "." else os.path.join(new_root, rel)
+
+    try:
+        os.rename(root, new_root)
+    except OSError as exc:
+        raise HTTPException(409, f"Windows could not rename the folder. Close programs using it and try again: {exc}")
+
+    try:
+        for folder in folder_rows:
+            conn.execute("UPDATE folders SET path=?, name=? WHERE id=?",
+                         (remapped(folder["path"]), name if folder["id"] == folder_id else folder["name"],
+                          folder["id"]))
+        for media in media_rows:
+            conn.execute("UPDATE images SET path=? WHERE id=?", (remapped(media["path"]), media["id"]))
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        try:
+            os.rename(new_root, root)
+        except OSError as restore_exc:
+            raise HTTPException(500, f"Database update failed and the disk rename could not be rolled back: {exc}; {restore_exc}")
+        raise HTTPException(500, f"Database update failed; the original folder name was restored: {exc}")
+
+    # Recent Housekeeping deletions also retain source paths for undo.
+    try:
+        journal = _hk_journal_read()
+        changed = False
+        for entry in journal:
+            image = entry.get("image", {})
+            if image.get("path") and _path_within(image["path"], root):
+                image["path"] = remapped(image["path"])
+                changed = True
+        if changed:
+            _hk_journal_write(journal)
+    except Exception as exc:
+        db.log(f"Housekeeping journal path refresh failed after folder rename: {exc}")
+
+    _count_cache.clear()
+    db.log(f"Renamed folder {root} -> {new_root}; media rows={len(media_rows)}")
+    return {"ok": True, "folder_id": folder_id, "old_path": root,
+            "path": new_root, "name": name, "updated_media": len(media_rows)}
+
+
+@app.post("/api/folders/{folder_id}/remove")
+def remove_folder(folder_id: int, body: RemoveFolderIn):
+    conn = db.get_db()
+    row = conn.execute("SELECT id,path FROM folders WHERE id=?", (folder_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Folder not found")
+    root = os.path.normpath(os.path.abspath(row["path"]))
+    if scanner.indexing_active(root):
+        raise HTTPException(409, "Wait for indexing to finish before removing this folder")
+    if body.delete_files:
+        if os.path.normcase(os.path.normpath(body.confirm_path)) != os.path.normcase(root):
+            raise HTTPException(400, "Type the exact full folder path to confirm permanent deletion")
+        _safe_disk_root(root)
+
+    folder_ids = [r["id"] for r in conn.execute("SELECT id,path FROM folders").fetchall()
+                  if _path_within(os.path.abspath(r["path"]), root)]
+    if folder_id not in folder_ids:
+        folder_ids.append(folder_id)
+    media_ids = []
+
+    # Disk first: if Windows denies access, the library remains intact and the
+    # user gets a visible error instead of a falsely successful removal.
+    if body.delete_files:
+        try:
+            shutil.rmtree(root)
+        except Exception as exc:
+            raise HTTPException(500, f"Could not delete folder on disk; library was kept: {exc}")
+    # Chunk folder IDs as well as media references: large directory trees must
+    # not exceed SQLite's host-variable limit or leave collection rows behind.
+    for start in range(0, len(folder_ids), 500):
+        chunk = folder_ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        media_ids.extend(r[0] for r in conn.execute(
+            f"SELECT id FROM images WHERE folder_id IN ({marks})", chunk).fetchall())
+        conn.execute(
+            f"DELETE FROM collection_items WHERE image_id IN "
+            f"(SELECT id FROM images WHERE folder_id IN ({marks}))", chunk)
+        conn.execute(f"DELETE FROM images WHERE folder_id IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM folders WHERE id IN ({marks})", chunk)
+    conn.commit()
+    for media_id in media_ids:
+        thumbs.delete_thumb(media_id)
+    _count_cache.clear()
+    db.log(f"Removed folder {root}; media rows={len(media_ids)}, disk_deleted={body.delete_files}")
+    return {"ok": True, "removed_media": len(media_ids),
+            "removed_folders": len(folder_ids), "disk_deleted": body.delete_files}
+
 @app.post("/api/maintenance/reextract")
 def reextract():
     threading.Thread(target=scanner.reextract_meta, daemon=True).start()
@@ -313,10 +509,18 @@ def thumb(image_id: int):
 
 @app.get("/api/raw/{image_id}")
 def raw(image_id: int):
-    row = db.get_db().execute("SELECT path FROM images WHERE id=?", (image_id,)).fetchone()
+    row = db.get_db().execute("SELECT path,ext FROM images WHERE id=?", (image_id,)).fetchone()
     if not row or not os.path.exists(row["path"]):
         raise HTTPException(404)
-    return FileResponse(row["path"])
+    # Explicit types keep WebView/browser playback and HTTP byte-range seeking
+    # consistent even when Windows has unusual MIME registry entries.
+    media_types = {
+        ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
+        ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
+        ".wav": "audio/wav", ".mp3": "audio/mpeg", ".flac": "audio/flac", ".opus": "audio/ogg",
+    }
+    media_type = media_types.get((row["ext"] or "").lower())
+    return FileResponse(row["path"], media_type=media_type)
 
 @app.get("/api/image/{image_id}")
 def image_detail(image_id: int):
@@ -579,24 +783,29 @@ def caption(body: CaptionIn):
             "SELECT id FROM images WHERE trashed=0 AND folder_id IN "
             "(SELECT id FROM folders WHERE path=? OR path LIKE ?) ORDER BY id",
             (frow[0], frow[0] + "\\%"))]
+        ids = captions.image_only_ids(ids)
         if not ids:
-            return {"ok": True, "message": "folder has no images yet", "count": 0}
+            return {"ok": True, "message": "Folder has no still images to caption (audio and videos are preview-only)", "count": 0}
         job = captions.enqueue_caption(ids, body.mode, body.model)
         return {"ok": True, "job": job, "count": len(ids)}
     if body.ids:
-        job = captions.enqueue_caption(body.ids, body.mode, body.model)
+        ids = captions.image_only_ids(body.ids)
+        if not ids:
+            return {"ok": True, "message": "Audio and videos are preview-only; select still images to caption", "count": 0, "job": None}
+        job = captions.enqueue_caption(ids, body.mode, body.model)
+        return {"ok": True, "job": job, "count": len(ids)}
     elif body.all:
         conn = db.get_db()
-        count = conn.execute(
-            "SELECT COUNT(*) FROM images WHERE (caption IS NULL OR caption='') AND trashed=0"
-        ).fetchone()[0]
-        job = captions.enqueue_all_uncaptioned(body.mode, body.model, body.limit)
-        if job is None:
+        ids = captions.image_only_ids([r[0] for r in conn.execute(
+            "SELECT id FROM images WHERE (caption IS NULL OR caption='') AND trashed=0 ORDER BY id").fetchall()])
+        if body.limit:
+            ids = ids[:body.limit]
+        if not ids:
             return {"ok": True, "message": "nothing to caption", "count": 0}
-        return {"ok": True, "job": job, "count": count}
+        job = captions.enqueue_caption(ids, body.mode, body.model)
+        return {"ok": True, "job": job, "count": len(ids)}
     else:
         raise HTTPException(400, "provide ids or all=true")
-    return {"ok": True, "job": job}
 
 @app.get("/api/caption/status")
 def caption_status():

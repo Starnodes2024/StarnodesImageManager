@@ -1,11 +1,11 @@
 # GPU captioning extras — RTX cards need the cu128 wheels (Turing+).
 # NOTE: install torch with --index-url (not --extra-index-url), otherwise pip
 # may resolve the CPU-only wheel from PyPI:
-#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#   pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu128
 # Qwen3-VL and SmolVLM use native Transformers support and torchvision.
 # Pin the exact release covered by real Qwen3-VL, CapRL and SmolVLM CUDA tests.
-torch>=2.7
-torchvision>=0.22
+torch==2.11.0
+torchvision==0.26.0
 transformers==5.26.0
 accelerate>=1.0
 num2words>=0.5.14

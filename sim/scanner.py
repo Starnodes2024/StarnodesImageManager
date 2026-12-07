@@ -26,9 +26,25 @@ def add_folder(root: str, deep: bool = True):
     _jobs[root] = t
     return t, folder_id
 
+def indexing_active(root: str) -> bool:
+    """Whether an active scan overlaps this folder or either of its parents."""
+    root = os.path.normcase(os.path.abspath(root))
+    for path, thread in _jobs.items():
+        if not thread.is_alive():
+            continue
+        path = os.path.normcase(os.path.abspath(path))
+        try:
+            # A parent scan can discover this folder later; a child scan can
+            # still write rows that a recursive removal is about to delete.
+            if os.path.commonpath((root, path)) in (root, path):
+                return True
+        except ValueError:
+            pass
+    return False
+
 def _walk_images(root: str, deep: bool):
-    """Yield image file paths. Skips hidden dirs, our own trash."""
-    exts = config.IMAGE_EXTS
+    """Yield supported image and video paths, skipping hidden/system dirs."""
+    exts = config.MEDIA_EXTS
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames
                        if not d.startswith(".") and d not in ("$RECYCLE.BIN", "System Volume Information")]
@@ -119,7 +135,7 @@ def _index_root_inner(root: str, deep: bool):
             if row is None:
                 continue
             path, fid, name, ext, size, mtime, prev = row
-            if prev is not None and abs(prev[1] - mtime) < 0.01 and prev[2] == size:
+            if prev is not None and abs(prev[0] - mtime) < 0.01 and prev[1] == size:
                 continue  # unchanged
             new_rows.append(row)
             if seen % 50 == 0:
@@ -147,7 +163,7 @@ def _flush(conn, job_id, rows):
             "gen_model,gen_prompt,gen_negative,gen_seed,gen_steps,gen_sampler) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(path) DO UPDATE SET size=excluded.size, mtime=excluded.mtime, "
-            "width=excluded.width, height=excluded.height, "
+            "width=excluded.width, height=excluded.height, thumb_state=0, phash=NULL, "
             "gen_model=COALESCE(excluded.gen_model, images.gen_model), "
             "gen_prompt=COALESCE(excluded.gen_prompt, images.gen_prompt), "
             "gen_negative=COALESCE(excluded.gen_negative, images.gen_negative), "
@@ -158,8 +174,9 @@ def _flush(conn, job_id, rows):
              meta.get("gen_model"), meta.get("gen_prompt"), meta.get("gen_negative"),
              meta.get("gen_seed"), meta.get("gen_steps"), meta.get("gen_sampler")))
         img_id = conn.execute("SELECT id FROM images WHERE path=?", (path,)).fetchone()[0]
-        if prev is None:
-            to_thumb.append((img_id, path))
+        # Every row reaching _flush is new or changed. Refresh its thumbnail;
+        # otherwise edited files keep showing the old cached frame.
+        to_thumb.append((img_id, path))
     conn.commit()
     done = conn.execute("SELECT done FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
     _job_update(job_id, done=done)

@@ -18,10 +18,42 @@ own licenses. This app does not relicense them.
 | accelerate     | Apache-2.0     | model device mapping              |
 | num2words      | LGPL (package metadata) | SmolVLM processor          |
 | docopt         | MIT            | num2words dependency               |
+| imageio-ffmpeg | BSD-2-Clause   | local FFmpeg process wrapper       |
+| SageAttention  | Apache-2.0     | optional NVIDIA attention kernels  |
+| Triton / triton-windows | MIT | optional SageAttention runtime    |
 
 PyTorch bundles further components (cuDNN, NCCL, etc.) under their own
 licenses — see https://github.com/pytorch/pytorch/blob/main/LICENSE and
 the notices in the installed `torch` package.
+
+The exact imageio-ffmpeg, SageAttention and Triton license texts are installed
+beside the app as IMAGEIO-FFMPEG-LICENSE.txt, SAGEATTENTION-LICENSE.txt and
+TRITON-LICENSE.txt. SageAttention and Triton are installed only on compatible
+NVIDIA CUDA / Python 3.12 systems; SDPA needs neither package.
+
+## FFmpeg 9.0.2 (separate executable)
+
+The pinned imageio-ffmpeg 0.8.2 wheel supplies an unmodified FFmpeg 9.0.2
+essentials build from gyan.dev. Its reported configuration contains
+`--enable-gpl --enable-version3`; this binary is licensed under GNU GPL
+version 3 or later, not under SIM v2's proprietary license. The full license
+is installed as FFMPEG-GPL-3.0.txt.
+
+SIM v2 starts ffmpeg.exe as a separate command-line process to read video
+properties and extract preview frames. It does not link SIM v2 with FFmpeg
+libraries. FFmpeg and its linked components retain their own licenses.
+
+Corresponding source and build information:
+- FFmpeg 9.0.2 source: https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz
+- Source revision reported for this gyan.dev build:
+  https://github.com/FFmpeg/FFmpeg/commit/946fcce07b
+- gyan.dev build scripts and information, including linked-library sources:
+  https://www.gyan.dev/ffmpeg/builds/
+- Unmodified wrapper/binary wheel source:
+  https://pypi.org/project/imageio-ffmpeg/0.8.2/
+
+Keep these source directions with any online redistribution of the setup.
+The GPL rights for FFmpeg must not be removed or restricted.
 
 ## AI models (downloaded separately, on your choice)
 

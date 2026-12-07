@@ -1,13 +1,18 @@
 /* SIM v2 frontend — virtualized grid, no framework, no build step. */
 const $ = s => document.querySelector(s);
+const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const CELL = 180, CELL_H = 214, GAP = 12;
 
 const state = {
   view: "all", folderId: null, collectionId: null, q: "", sort: "newest",
   filters: {}, items: [], cursor: null, total: 0, loading: false,
-  selected: new Set(), lastIdx: -1, lbIdx: -1,
+  selected: new Set(), lastIdx: -1, lbIdx: -1, expandedFolders: new Set(),
 };
 const cellCache = new Map();
+const VIDEO_EXTS = new Set([".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi"]);
+const AUDIO_EXTS = new Set([".wav", ".mp3", ".flac", ".opus"]);
+const isVideo = it => VIDEO_EXTS.has((it.ext || "").toLowerCase());
+const isAudio = it => AUDIO_EXTS.has((it.ext || "").toLowerCase());
 
 // ---------------------------------------------------------------- api ---
 async function api(path, opts = {}) {
@@ -74,6 +79,8 @@ async function loadImages(reset = true) {
   if (state.collectionId) p.set("collection_id", state.collectionId);
   p.set("sort", state.sort);
   p.set("limit", 60);
+  // A fresh view must never pair new rows with a stale cached total.
+  if (reset) p.set("fresh", "1");
   if (!reset && state.cursor) p.set("cursor", state.cursor);
   const f = state.filters;
   if (f.minw) p.set("min_w", f.minw); if (f.maxw) p.set("max_w", f.maxw);
@@ -122,7 +129,7 @@ function paintVisible() {
     if (!el) {
       el = document.createElement("div");
       el.className = "cell";
-      el.innerHTML = `<div class="inner"><img loading="lazy"><span class="badge"></span><span class="rate"></span><span class="cb"></span></div><div class="cap"></div>`;
+      el.innerHTML = `<div class="inner"><img loading="lazy"><span class="badge"></span><span class="video-badge">▶ VIDEO</span><span class="rate"></span><span class="cb"></span></div><div class="cap"></div>`;
       el.onclick = e => onCellClick(e, i);
       grid.appendChild(el);
       cellCache.set(i, el);
@@ -137,8 +144,15 @@ function paintVisible() {
       img.dataset.id = it.id + ":" + Math.floor(it.mtime || 0);
       img.src = src;
     }
+    const audio = isAudio(it);
     el.classList.toggle("sel", state.selected.has(it.id));
-    const badge = it.width ? `${it.width}×${it.height}` : "";
+    el.classList.toggle("is-video", isVideo(it));
+    el.classList.toggle("is-audio", audio);
+    img.alt = it.name || "Media preview";
+    const mediaBadge = el.querySelector(".video-badge");
+    mediaBadge.textContent = audio
+      ? `${t("lb_audio")} · ${(it.ext || "").slice(1).toUpperCase()}` : "▶ VIDEO";
+    const badge = !audio && it.width ? `${it.width}×${it.height}` : "";
     el.querySelector(".badge").textContent = badge;
     el.querySelector(".badge").style.display = badge ? "" : "none";
     const rate = it.nsfw === "nsfw" ? "NSFW" : it.nsfw === "normal" ? "SFW" : "";
@@ -193,6 +207,91 @@ const VIEWS = [
   ["all", "view_all"], ["uncaptioned", "view_uncaptioned"], ["duplicates", "view_duplicates"],
   ["large", "view_large"], ["no_meta", "view_no_meta"], ["trashed", "view_trash"],
 ];
+function folderKey(path) {
+  let key = String(path || "").replace(/\//g, "\\");
+  while (key.length > 3 && key.endsWith("\\")) key = key.slice(0, -1);
+  return key.toLowerCase();
+}
+function folderInside(path, root) {
+  const parent = folderKey(root);
+  const prefix = parent.endsWith("\\") ? parent : parent + "\\";
+  return folderKey(path).startsWith(prefix);
+}
+function buildFolderTree(folders) {
+  const nodes = new Map(folders.map(f => [f.id, {folder: f, children: [], total: 0}]));
+  const roots = [], stack = [];
+  const sorted = [...folders].sort((a, b) => folderKey(a.path).localeCompare(folderKey(b.path)));
+  for (const f of sorted) {
+    const node = nodes.get(f.id);
+    while (stack.length && !folderInside(f.path, stack[stack.length - 1].folder.path)) stack.pop();
+    if (stack.length) stack[stack.length - 1].children.push(node);
+    else roots.push(node);
+    stack.push(node);
+  }
+  const summarize = node => {
+    node.total = node.folder.n + node.children.reduce((n, child) => n + summarize(child), 0);
+    node.children.sort((a, b) => b.total - a.total || a.folder.name.localeCompare(b.folder.name));
+    return node.total;
+  };
+  roots.forEach(summarize);
+  roots.sort((a, b) => b.total - a.total || a.folder.name.localeCompare(b.folder.name));
+  return roots;
+}
+function chooseFolder(folderId) {
+  state.folderId = folderId; state.view = "all"; state.collectionId = null;
+  state.selected.clear(); loadImages();
+}
+function showFolderMenu(x, y) {
+  const menu = $("#folder-menu");
+  menu.classList.remove("hidden");
+  menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8)) + "px";
+}
+function appendFolderNode(parent, node) {
+  const f = node.folder, hasChildren = node.children.length > 0;
+  const expanded = state.expandedFolders.has(f.id);
+  const row = document.createElement("div");
+  row.className = "vitem folder-row" + (f.id === state.folderId ? " active" : "");
+  row.dataset.folderId = f.id; row.title = f.path; row.tabIndex = 0;
+  const toggle = document.createElement(hasChildren ? "button" : "span");
+  toggle.className = hasChildren ? "folder-toggle" : "folder-toggle-spacer";
+  if (hasChildren) {
+    toggle.type = "button"; toggle.textContent = expanded ? "▾" : "▸";
+    toggle.title = expanded ? t("folder_collapse") : t("folder_expand");
+    toggle.setAttribute("aria-label", toggle.title); toggle.setAttribute("aria-expanded", expanded);
+    toggle.onclick = event => {
+      event.stopPropagation();
+      expanded ? state.expandedFolders.delete(f.id) : state.expandedFolders.add(f.id);
+      renderSidebar();
+    };
+  }
+  const label = document.createElement("span");
+  label.className = "folder-label"; label.textContent = f.name;
+  const count = document.createElement("span");
+  count.className = "n"; count.textContent = node.total.toLocaleString();
+  count.title = t("folder_recursive_count", {direct: f.n, total: node.total});
+  row.append(toggle, label, count);
+  row.onclick = () => chooseFolder(f.id);
+  row.oncontextmenu = event => {
+    event.preventDefault(); chooseFolder(f.id); showFolderMenu(event.clientX, event.clientY);
+  };
+  row.onkeydown = event => {
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); chooseFolder(f.id); }
+    if (hasChildren && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+      event.preventDefault();
+      event.key === "ArrowRight" ? state.expandedFolders.add(f.id) : state.expandedFolders.delete(f.id);
+      renderSidebar();
+    }
+  };
+  parent.appendChild(row);
+  if (hasChildren && expanded) {
+    const children = document.createElement("div");
+    children.className = "folder-children";
+    node.children.forEach(child => appendFolderNode(children, child));
+    parent.appendChild(children);
+  }
+}
+
 async function renderSidebar() {
   const views = $("#views");
   if (!views.children.length) {
@@ -207,20 +306,16 @@ async function renderSidebar() {
   for (const d of views.children) {
     d.classList.toggle("active", d.dataset.view === state.view && !state.folderId && !state.collectionId);
   }
-  // folders
+  // Roots start collapsed; every level sorts by recursive media count.
   const folders = await api("/api/folders");
   const fEl = $("#folders");
-  if (fEl.dataset.n != folders.length + "|" + state.folderId) {
-    fEl.dataset.n = folders.length + "|" + state.folderId;
-    fEl.innerHTML = "";
-    for (const f of folders) {
-      const d = document.createElement("div");
-      d.className = "vitem" + (f.id === state.folderId ? " active" : "");
-      d.title = f.path;
-      d.innerHTML = `<span>${f.name}</span><span class="n">${f.n}</span>`;
-      d.onclick = () => { state.folderId = f.id; state.view = "all"; state.collectionId = null; state.selected.clear(); loadImages(); };
-      fEl.appendChild(d);
-    }
+  $("#btn-remove-folder").classList.toggle("hidden", !state.folderId);
+  $("#btn-rename-folder").classList.toggle("hidden", !state.folderId);
+  const expandedKey = [...state.expandedFolders].sort((a, b) => a - b).join(",");
+  const folderSignature = state.folderId + "|" + expandedKey + "|" + folders.map(f => `${f.id}:${f.n}:${f.name}:${f.path}`).join("|");
+  if (fEl.dataset.n != folderSignature) {
+    fEl.dataset.n = folderSignature; fEl.innerHTML = "";
+    buildFolderTree(folders).forEach(node => appendFolderNode(fEl, node));
   }
   // collections
   const cols = await api("/api/collections");
@@ -242,17 +337,34 @@ async function renderSidebar() {
 }
 
 // ----------------------------------------------------------- lightbox ---
+function stopLightboxMedia() {
+  for (const media of [$("#lb-video"), $("#lb-audio-player")]) {
+    media.pause(); media.removeAttribute("src"); media.load();
+  }
+}
 function openLightbox(i) {
   state.lbIdx = i;
   const it = state.items[i];
+  const video = isVideo(it), audio = isAudio(it);
+  stopLightboxMedia();
   $("#lightbox").classList.remove("hidden");
-  $("#lb-img").src = `/api/raw/${it.id}?v=${Math.floor(it.mtime || 0)}`;
+  $("#lb-img").classList.toggle("hidden", video || audio);
+  $("#lb-video").classList.toggle("hidden", !video);
+  $("#lb-audio").classList.toggle("hidden", !audio);
+  $("#lb-video-error").classList.add("hidden");
+  const src = `/api/raw/${it.id}?v=${Math.floor(it.mtime || 0)}`;
+  if (video) $("#lb-video").src = src;
+  else if (audio) {
+    $("#lb-audio-player").src = src;
+    $("#lb-audio-icon").src = `/api/thumb/${it.id}?v=${Math.floor(it.mtime || 0)}`;
+  } else $("#lb-img").src = src;
   $("#lb-caption").value = it.caption || "";
   $("#lb-tags").value = it.tags || "";
   $("#lb-pos").textContent = `${i + 1} / ${state.items.length}`;
   const meta = [];
-  meta.push(`<b>${it.name}</b>`);
-  meta.push(`${it.width}×${it.height} · ${(it.size / 1048576).toFixed(2)} MB`);
+  meta.push(`<b>${escapeHtml(it.name)}</b>`);
+  if (audio) meta.push(`${t("lb_audio")} · ${(it.ext || "").slice(1).toUpperCase()} · ${(it.size / 1048576).toFixed(2)} MB`);
+  else meta.push(`${video ? t("lb_video") + " · " : ""}${it.width}×${it.height} · ${(it.size / 1048576).toFixed(2)} MB`);
   meta.push(`${t("lb_modified")} ${new Date(it.mtime * 1000).toLocaleString()}`);
   if (it.nsfw) meta.push(`${t("lb_rating")}: <b style="color:${it.nsfw === "nsfw" ? "#ff6b6b" : "#69f0ae"}">${it.nsfw.toUpperCase()}</b>` + (it.nsfw_score ? ` (${(it.nsfw_score*100).toFixed(0)}%)` : ""));
   if (it.gen_model) meta.push(`${t("lb_model")}: <b>${it.gen_model}</b>`);
@@ -261,7 +373,15 @@ function openLightbox(i) {
   if (it.gen_negative) meta.push(`\n<b>${t("lb_negative")}:</b>\n${it.gen_negative}`);
   $("#lb-meta").innerHTML = meta.join("<br>");
 }
-function closeLightbox() { $("#lightbox").classList.add("hidden"); state.lbIdx = -1; }
+function closeLightbox() { stopLightboxMedia(); $("#lightbox").classList.add("hidden"); state.lbIdx = -1; }
+$("#lb-video").addEventListener("error", () => {
+  if ($("#lb-video").currentSrc) $("#lb-video-error").textContent = t("video_codec_error");
+  $("#lb-video-error").classList.remove("hidden");
+});
+$("#lb-audio-player").addEventListener("error", () => {
+  if ($("#lb-audio-player").currentSrc) $("#lb-video-error").textContent = t("audio_codec_error");
+  $("#lb-video-error").classList.remove("hidden");
+});
 function lbStep(d) {
   const n = state.lbIdx + d;
   if (n < 0 || n >= state.items.length) return;
@@ -297,7 +417,13 @@ function dlg(title, bodyHtml, onOk) {
   $("#dlg-title").textContent = title;
   $("#dlg-body").innerHTML = bodyHtml;
   const d = $("#dlg");
-  $("#dlg-ok").onclick = () => { if (onOk() !== false) d.close("ok"); else { /* keep open */ } };
+  $("#dlg-ok").onclick = async event => {
+    event.preventDefault();
+    const button = $("#dlg-ok");
+    button.disabled = true;
+    try { if (await onOk() !== false) d.close("ok"); }
+    finally { button.disabled = false; }
+  };
   d.showModal();
 }
 
@@ -327,6 +453,74 @@ $("#btn-add-folder").onclick = () => {
     } catch (e) { /* toast already shown */ }
     finally { btn.disabled = false; btn.textContent = t("dlg_browse"); }
   };
+};
+
+$("#btn-rename-folder").onclick = async () => {
+  const folder = await api("/api/folders").then(list => list.find(f => f.id === state.folderId));
+  if (!folder) return toast(t("toast_folder_first_rename"));
+  dlg(t("dlg_rename_folder"),
+    `<p class="folder-rename-path">${escapeHtml(folder.path)}</p>
+     <p>${t("rename_folder_disk_note")}</p>
+     <label for="d-folder-name">${t("dlg_name")}</label>
+     <input id="d-folder-name" maxlength="128" value="${escapeHtml(folder.name)}" autocomplete="off">`,
+    async () => {
+      const name = $("#d-folder-name").value.trim();
+      if (!name) { toast(t("rename_folder_empty")); return false; }
+      try {
+        const result = await post(`/api/folders/${folder.id}/rename`, {name});
+        state.expandedFolders.add(folder.id);
+        await loadImages();
+        toast(t("toast_folder_renamed", {name: result.name}));
+      } catch (e) { return false; }
+    });
+  $("#d-folder-name").focus(); $("#d-folder-name").select();
+};
+$("#folder-menu-rename").onclick = () => {
+  $("#folder-menu").classList.add("hidden"); $("#btn-rename-folder").click();
+};
+$("#folder-menu-remove").onclick = () => {
+  $("#folder-menu").classList.add("hidden"); $("#btn-remove-folder").click();
+};
+document.addEventListener("click", event => {
+  if (!event.target.closest("#folder-menu") && !event.target.closest(".folder-row"))
+    $("#folder-menu").classList.add("hidden");
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") $("#folder-menu").classList.add("hidden");
+});
+$("#folders").addEventListener("scroll", () => $("#folder-menu").classList.add("hidden"));
+window.addEventListener("resize", () => $("#folder-menu").classList.add("hidden"));
+
+$("#btn-remove-folder").onclick = async () => {
+  const folder = await api("/api/folders").then(list => list.find(f => f.id === state.folderId));
+  if (!folder) return toast(t("toast_folder_first_remove"));
+  const safePath = escapeHtml(folder.path);
+  dlg(t("dlg_remove_folder"),
+    `<p><b>${safePath}</b></p><p>${t("remove_folder_question")}</p>
+     <label class="remove-choice"><input type="radio" name="remove-mode" value="library" checked> ${t("remove_library_only")}</label>
+     <label class="remove-choice danger-choice danger-text"><input type="radio" name="remove-mode" value="disk"> ${t("remove_disk_too")}</label>
+     <div id="remove-disk-confirm" class="hidden">
+       <p class="danger-text">${t("remove_disk_warning")}</p>
+       <input id="d-remove-path" autocomplete="off" placeholder="${safePath}">
+     </div>`,
+    async () => {
+      const deleteFiles = document.querySelector('input[name="remove-mode"]:checked').value === "disk";
+      const confirmPath = deleteFiles ? $("#d-remove-path").value.trim() : "";
+      if (deleteFiles && confirmPath !== folder.path) { toast(t("remove_path_mismatch")); return false; }
+      if (deleteFiles && !confirm(t("confirm_remove_disk"))) return false;
+      try {
+        await post(`/api/folders/${folder.id}/remove`, {delete_files: deleteFiles, confirm_path: confirmPath});
+        state.folderId = null; state.view = "all"; state.collectionId = null;
+        state.selected.clear(); state.cursor = null;
+        if (state.lbIdx >= 0) closeLightbox();
+        await loadImages();
+        toast(t(deleteFiles ? "toast_folder_deleted" : "toast_folder_removed"));
+      } catch (e) { return false; }
+    });
+  document.querySelectorAll('input[name="remove-mode"]').forEach(radio => {
+    radio.onchange = () => $("#remove-disk-confirm").classList.toggle("hidden",
+      document.querySelector('input[name="remove-mode"]:checked').value !== "disk");
+  });
 };
 
 $("#btn-new-collection").onclick = () => dlg(t("dlg_new_collection"),
@@ -540,20 +734,24 @@ setTimeout(() => post("/api/thumbs/warm", {}).catch(() => {}), 4000);
 $("#btn-settings").onclick = async () => {
   // Load settings from API
   const s = await api("/api/settings");
-  
+
   // Populate General tab
   $("#set-model").value = s.caption_model || "";
   $("#set-prompt").value = s.caption_prompt || "";
   $("#set-maxtok").value = s.caption_max_tokens || "256";
-  
+  const attention = s.caption_attention || "sdpa";
+  $("#set-attention").value = attention;
+  $("#set-attention").querySelector('option[value="sage"]').disabled = !s.sage_available && attention !== "sage";
+  $("#sage-status").textContent = s.sage_message || "";
+
   // Populate Appearance tab
   const theme = s.theme || "dark";
   document.querySelector(`input[name="theme"][value="${theme}"]`).checked = true;
   $("#set-language").value = s.language || "en";
-  
+
   // Load database stats
   loadDbStats();
-  
+
   // Show settings page
   $("#settings-page").classList.remove("hidden");
 };
@@ -568,7 +766,7 @@ $("#settings-page").querySelectorAll(".tab-btn").forEach(btn => {
     // Remove active from all tabs
     $("#settings-page").querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
     $("#settings-page").querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
-    
+
     // Activate clicked tab
     btn.classList.add("active");
     const tabName = btn.dataset.tab;
@@ -586,13 +784,15 @@ $("#settings-save").onclick = async () => {
       body: JSON.stringify({key: "caption_prompt", value: $("#set-prompt").value})});
     await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({key: "caption_max_tokens", value: $("#set-maxtok").value})});
-    
+    await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({key: "caption_attention", value: $("#set-attention").value})});
+
     // Save theme
     const theme = document.querySelector('input[name="theme"]:checked').value;
     await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({key: "theme", value: theme})});
     document.body.dataset.theme = theme;
-    
+
     // Save language
     const language = $("#set-language").value;
     await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"},
@@ -620,6 +820,8 @@ $("#set-caption-all").onclick = async () => {
       body: JSON.stringify({key: "caption_prompt", value: $("#set-prompt").value})});
     await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({key: "caption_max_tokens", value: $("#set-maxtok").value})});
+    await api("/api/settings", {method: "PUT", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({key: "caption_attention", value: $("#set-attention").value})});
     const r = await post("/api/caption", {all: true});
     toast(r.count ? t("toast_capturing", {n: r.count}) : t("toast_nothing_to_caption"));
   } catch (e) {
@@ -752,8 +954,25 @@ async function hkLoadFolder(folderId) {
 function hkShow() {
   if (hk.idx >= hk.items.length) { hkFinish(true); return; }
   const it = hk.items[hk.idx];
-  $("#hk-img").src = `/api/raw/${it.id}?t=${Date.now()}`;
-  $("#hk-name").textContent = `${it.name}  ·  ${it.width}×${it.height}  ·  ${(it.size/1048576).toFixed(2)} MB`;
+  const image = $("#hk-img"), video = $("#hk-video"), audio = $("#hk-audio-player");
+  for (const media of [video, audio]) {
+    media.pause(); media.removeAttribute("src"); media.load();
+  }
+  const isAud = isAudio(it), isVid = isVideo(it);
+  const src = `/api/raw/${it.id}?v=${Math.floor(it.mtime || 0)}`;
+  image.classList.toggle("hidden", isVid || isAud);
+  video.classList.toggle("hidden", !isVid);
+  $("#hk-audio").classList.toggle("hidden", !isAud);
+  if (isVid) {
+    image.removeAttribute("src"); video.src = src;
+  } else if (isAud) {
+    image.removeAttribute("src"); audio.src = src;
+    $("#hk-audio-icon").src = `/api/thumb/${it.id}?v=${Math.floor(it.mtime || 0)}`;
+  } else {
+    image.src = src;
+  }
+  const dimensions = isAud ? (it.ext || "").slice(1).toUpperCase() : `${it.width}×${it.height}`;
+  $("#hk-name").textContent = `${it.name}  ·  ${dimensions}  ·  ${(it.size/1048576).toFixed(2)} MB`;
   $("#hk-left").textContent = (hk.items.length - hk.idx).toLocaleString();
   $("#hk-kept").textContent = hk.kept.toLocaleString();
   $("#hk-del").textContent = hk.deleted.toLocaleString();
@@ -765,10 +984,11 @@ function hkShow() {
 
 async function hkKeep() {
   if (hk.busy || hk.idx >= hk.items.length) return;
+  hk.busy = true;
   hkFlash("keep");
   hk.kept++;
   hk.idx++;
-  setTimeout(hkShow, 120); // small delay so the flash is visible
+  setTimeout(() => { hkShow(); hk.busy = false; }, 120); // small delay so the flash is visible
 }
 
 async function hkDelete() {
@@ -832,10 +1052,13 @@ function hkFinish(complete) {
 
 function hkExit(skipToast) {
   hk.active = false;
+  for (const media of [$("#hk-video"), $("#hk-audio-player")]) {
+    media.pause(); media.removeAttribute("src"); media.load();
+  }
+  $("#hk-img").removeAttribute("src");
   $("#hk").classList.add("hidden");
-  // refresh the grid so deleted images disappear
-  if (!skipToast) loadImages();
-  else loadImages();
+  // Refresh the grid so deleted images disappear.
+  loadImages();
 }
 
 // --- button wiring ---

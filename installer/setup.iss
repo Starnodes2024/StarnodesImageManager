@@ -8,7 +8,7 @@
 
 #define AppName      "SIM v2 - Starnodes Image Manager"
 #define AppShortName "SIM v2"
-#define AppVersion   "2.0.0"
+#define AppVersion   "2.2.0"
 #define AppPublisher "Starnodes2024"
 #define AppURL       "https://github.com/Starnodes2024"
 
@@ -65,6 +65,10 @@ Source: "launch.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "sim.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "IMAGEIO-FFMPEG-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "FFMPEG-GPL-3.0.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "SAGEATTENTION-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "TRITON-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppShortName}"; Filename: "wscript.exe"; Parameters: """{app}\launch.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\sim.ico"; Comment: "Start {#AppName}"; Tasks: startmenu

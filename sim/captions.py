@@ -15,7 +15,9 @@ from . import db, config
 _q: "queue.Queue[tuple]" = queue.Queue()
 _worker: threading.Thread | None = None
 _lock = threading.Lock()
-_state = {"model": None, "processor": None, "model_id": None, "loading": False, "gpu": "none", "model_type": None}
+_state = {"model": None, "processor": None, "model_id": None, "loading": False,
+          "gpu": "none", "model_type": None, "attention": "sdpa"}
+_sage = {"registered": False}
 
 # --- NSFW/SFW classifier (separate tiny model, kept warm, CPU-friendly) -----
 _nsfw = {"pipe": None, "loading": False}
@@ -50,6 +52,69 @@ def _classify_nsfw(pipe, im):
         db.log(f"nsfw classify failed: {e}")
         return None, None
 
+def sage_status() -> dict:
+    """Report whether the optional, tested NVIDIA SageAttention path is present."""
+    import importlib.util
+    try:
+        import torch
+        if not torch.cuda.is_available() or getattr(torch.version, "hip", None):
+            return {"available": False, "message": "SageAttention requires an NVIDIA CUDA GPU; SDPA remains available."}
+        if torch.cuda.get_device_capability(0) < (7, 5):
+            return {"available": False, "message": "SageAttention requires GTX 16xx / RTX or newer; SDPA remains available."}
+        if importlib.util.find_spec("sageattention") is None:
+            return {"available": False, "message": "Optional SageAttention package is not installed; SDPA remains available."}
+        return {"available": True, "message": "Installed for this NVIDIA GPU. Tested on first use; SDPA fallback is automatic."}
+    except Exception as exc:
+        return {"available": False, "message": f"SageAttention is unavailable ({exc}); SDPA remains available."}
+
+
+def _enable_sage_attention() -> None:
+    """Register a Transformers attention backend only after a real CUDA test."""
+    if _sage["registered"]:
+        return
+    import torch
+    import torch.nn.functional as F
+    from sageattention import sageattn
+    from transformers import AttentionInterface
+    from transformers.integrations.sdpa_attention import sdpa_attention_forward
+
+    q = torch.randn(1, 4, 32, 64, device="cuda", dtype=torch.float16)
+    k, v = torch.randn_like(q), torch.randn_like(q)
+    actual = sageattn(q, k, v)
+    expected = F.scaled_dot_product_attention(q, k, v)
+    torch.cuda.synchronize()
+    if not torch.isfinite(actual).all() or (actual.float() - expected.float()).abs().mean().item() >= 0.1:
+        raise RuntimeError("SageAttention kernel validation failed")
+
+    def sage_forward(module, query, key, value, attention_mask=None, dropout=0.0,
+                     scaling=None, is_causal=None, **kwargs):
+        compatible = (attention_mask is None and kwargs.get("position_bias") is None
+                      and not module.training and dropout == 0.0 and query.is_cuda
+                      and query.dtype in (torch.float16, torch.bfloat16)
+                      and query.shape[1] == key.shape[1] and key.shape == value.shape)
+        if compatible and not _sage.get("runtime_error"):
+            try:
+                # Qwen omits is_causal for decoder attention; SDPA then reads
+                # module.is_causal. Defaulting this argument to False silently
+                # disables causal masking and corrupts generated captions.
+                requested_causal = (is_causal if is_causal is not None
+                                    else getattr(module, "is_causal", False))
+                causal = bool(requested_causal and query.shape[2] > 1)
+                out = sageattn(query, key, value, sm_scale=scaling, is_causal=causal)
+                return out.transpose(1, 2).contiguous(), None
+            except Exception as exc:
+                _sage["runtime_error"] = True
+                _state["attention"] = "sdpa"
+                db.log(f"SageAttention runtime failed; using SDPA for this model: {exc}")
+        return sdpa_attention_forward(module, query, key, value, attention_mask,
+                                      dropout=dropout, scaling=scaling,
+                                      is_causal=is_causal, **kwargs)
+
+    AttentionInterface.register("sage", sage_forward)
+    _sage["registered"] = True
+    db.log("SageAttention CUDA kernel validated and registered")
+
+
 def _load_model(model_id: str):
     """Load a supported native Qwen3-VL, CapRL, or SmolVLM checkpoint."""
     import torch
@@ -70,21 +135,40 @@ def _load_model(model_id: str):
         dtype = torch.float32
     model_class = (SmolVLMForConditionalGeneration if model_type == "smolvlm"
                    else Qwen3VLForConditionalGeneration)
-    model = model_class.from_pretrained(
-        model_id, cache_dir=str(config.MODELS_DIR), dtype=dtype,
-        attn_implementation="sdpa")
+    attention = "sdpa"
+    if device == "cuda" and db.get_setting("caption_attention", "sdpa") == "sage":
+        try:
+            _enable_sage_attention()
+            attention = "sage"
+        except Exception as exc:
+            db.log(f"SageAttention unavailable; using SDPA: {exc}")
+    try:
+        model = model_class.from_pretrained(
+            model_id, cache_dir=str(config.MODELS_DIR), dtype=dtype,
+            attn_implementation=attention)
+    except Exception:
+        if attention != "sage":
+            raise
+        db.log("Model rejected SageAttention during loading; retrying with SDPA")
+        attention = "sdpa"
+        model = model_class.from_pretrained(
+            model_id, cache_dir=str(config.MODELS_DIR), dtype=dtype,
+            attn_implementation="sdpa")
     model.to(device).eval()
     _state.update(model=model, processor=processor, model_id=model_id,
-                  loading=False, gpu=device, model_type=model_type)
+                  loading=False, gpu=device, model_type=model_type, attention=attention,
+                  requested_attention=db.get_setting("caption_attention", "sdpa") or "sdpa")
     # ROCm's HIP layer exposes the torch.cuda API - label it honestly in logs.
     label = f"{device} (AMD ROCm)" if device == "cuda" and getattr(torch.version, "hip", None) else device
     memory = f" | VRAM: {torch.cuda.memory_allocated()/1e9:.2f} GB" if device == "cuda" else ""
-    db.log(f"Caption model ready on {label} in {time.time()-t0:.1f}s{memory}")
+    db.log(f"Caption model ready on {label} in {time.time()-t0:.1f}s{memory} | attention: {_state['attention']}")
 
 def _ensure_model(model_id: str):
     if _state["loading"]:
         return
-    if _state["model"] is not None and _state["model_id"] == model_id:
+    requested_attention = db.get_setting("caption_attention", "sdpa") or "sdpa"
+    if (_state["model"] is not None and _state["model_id"] == model_id
+            and _state.get("requested_attention", "sdpa") == requested_attention):
         return
     # Release the previous model before loading another one. In particular, a
     # failed model switch must not leave the old model occupying VRAM.
@@ -254,6 +338,25 @@ def _run_nsfw(job_id: int, ids: list[int]):
             db.job_update(job_id, done=done)
     db.job_finish(job_id, message=f"Rated {done} images (NSFW/SFW)")
 
+def image_only_ids(ids: list[int]) -> list[int]:
+    """Keep still images: audio/video previewing does not imply visual AI support."""
+    if not ids:
+        return []
+    excluded = ",".join("?" * len(config.NON_IMAGE_EXTS))
+    extensions = sorted(config.NON_IMAGE_EXTS)
+    kept = []
+    conn = db.get_db()
+    # Stay below SQLite's host-variable limit even for very large libraries.
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        rows = conn.execute(
+            f"SELECT id FROM images WHERE id IN ({marks}) AND lower(ext) NOT IN ({excluded}) ORDER BY id",
+            [*chunk, *extensions]).fetchall()
+        kept.extend(r[0] for r in rows)
+    return kept
+
+
 def enqueue_nsfw(ids: list[int]) -> int:
     """Queue an NSFW/SFW classification-only job. Returns job id."""
     return enqueue_caption(ids, mode="nsfw", model_id="", kind="nsfw")
@@ -282,10 +385,13 @@ def enqueue_all_uncaptioned(mode: str = "caption",
                             model_id: str = config.CAPTION_MODEL_DEFAULT,
                             limit: int = 0) -> int | None:
     conn = db.get_db()
-    q = ("SELECT id FROM images WHERE (caption IS NULL OR caption='') AND trashed=0 ORDER BY id")
+    excluded = ",".join("?" * len(config.NON_IMAGE_EXTS))
+    q = ("SELECT id FROM images WHERE (caption IS NULL OR caption='') AND trashed=0 "
+         f"AND lower(ext) NOT IN ({excluded}) ORDER BY id")
+    vals = sorted(config.NON_IMAGE_EXTS)
     if limit:
         q += f" LIMIT {int(limit)}"
-    ids = [r[0] for r in conn.execute(q).fetchall()]
+    ids = [r[0] for r in conn.execute(q, vals).fetchall()]
     if not ids:
         return None
     return enqueue_caption(ids, mode, model_id)
@@ -293,14 +399,17 @@ def enqueue_all_uncaptioned(mode: str = "caption",
 def status() -> dict:
     conn = db.get_db()
     row = conn.execute("SELECT * FROM jobs WHERE kind='caption' ORDER BY id DESC LIMIT 1").fetchone()
-    out = {"gpu": _state["gpu"], "model": _state["model_id"], "loading": _state["loading"]}
+    out = {"gpu": _state["gpu"], "model": _state["model_id"], "loading": _state["loading"],
+           "attention": _state.get("attention", "sdpa")}
     if row:
         out.update({"job_id": row["id"], "status": row["status"], "total": row["total"],
                     "done": row["done"], "message": row["message"]})
     else:
         out.update({"status": "idle", "total": 0, "done": 0})
+    excluded = ",".join("?" * len(config.NON_IMAGE_EXTS))
     conn_row = conn.execute(
         "SELECT COUNT(*) c, SUM(CASE WHEN caption IS NOT NULL AND caption!='' THEN 1 ELSE 0 END) d "
-        "FROM images WHERE trashed=0").fetchone()
+        f"FROM images WHERE trashed=0 AND lower(ext) NOT IN ({excluded})",
+        sorted(config.NON_IMAGE_EXTS)).fetchone()
     out["uncaptioned"] = (conn_row["c"] or 0) - (conn_row["d"] or 0)
     return out

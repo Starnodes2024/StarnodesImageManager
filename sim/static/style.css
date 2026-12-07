@@ -40,8 +40,22 @@ body{background:var(--bg); color:var(--fg); font:14px/1.4 system-ui,'Segoe UI',s
   box-shadow:0 2px 10px var(--ring); font-weight:600}
 .vitem .n{color:var(--fg2); font-size:12px}
 .vitem.active .n{color:var(--on-acc); opacity:.8}
-#folders{overflow-y:auto; flex:0 1 34%; font-size:12.5px}
-#folders .vitem{padding:3px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+#folders{overflow-y:auto; overflow-x:hidden; flex:0 1 38%; font-size:12.5px}
+#folders .vitem{padding:3px 6px; white-space:nowrap}
+.folder-row{gap:5px; outline:none}
+.folder-row:focus-visible{box-shadow:0 0 0 2px var(--acc)}
+.folder-label{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; text-align:left}
+.folder-toggle,.folder-toggle-spacer{width:20px; height:22px; flex:0 0 20px; display:inline-flex;
+  align-items:center; justify-content:center; padding:0; color:var(--fg2)}
+.folder-toggle{background:transparent; border:0; font-size:14px}
+.folder-toggle:hover{color:var(--acc); background:var(--bg3)}
+.vitem.active .folder-toggle{color:var(--on-acc)}
+.folder-children{margin-left:10px; padding-left:4px; border-left:1px solid var(--line)}
+#folder-menu{position:fixed; z-index:80; min-width:190px; padding:6px; display:flex; flex-direction:column;
+  gap:4px; background:var(--bg2); border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow-md)}
+#folder-menu button{text-align:left; border-color:transparent; background:transparent}
+#folder-menu button:hover{background:var(--bg3); border-color:var(--line)}
+button:focus-visible{outline:2px solid var(--acc); outline-offset:2px}
 #stats{margin-top:auto; border-top:1px solid var(--line); padding-top:8px; color:var(--fg2); font-size:11.5px}
 
 /* main */
@@ -89,6 +103,14 @@ button.iconbtn:hover{background:var(--bg2)}
   line-height:1.25; word-break:break-all}
 .cell .badge{position:absolute; left:6px; top:6px; font-size:10px; background:#0009; color:#fff;
   border-radius:5px; padding:1px 5px}
+.cell .video-badge{position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+  display:none; padding:7px 11px; border-radius:999px; background:#090b10d9; color:#fff;
+  border:1px solid #ffffff80; font-size:11px; font-weight:800; letter-spacing:.06em;
+  box-shadow:0 4px 18px #0008; pointer-events:none}
+.cell.is-video .video-badge,.cell.is-audio .video-badge{display:block}
+.cell.is-audio img{object-fit:contain}
+.cell.is-audio .video-badge{top:auto; bottom:12px; transform:translateX(-50%);
+  padding:5px 9px; font-size:10px; white-space:nowrap}
 .cell .cb{position:absolute; right:6px; top:6px; width:18px; height:18px; border-radius:5px;
   background:#0009; border:1px solid #fff8; opacity:0; transition:opacity .1s}
 .cell:hover .cb, .cell.sel .cb{opacity:1}
@@ -112,7 +134,15 @@ button.iconbtn:hover{background:var(--bg2)}
 #lightbox{position:fixed; inset:0; z-index:50}
 #lb-backdrop{position:absolute; inset:0; background:#000c}
 #lb-panel{position:absolute; inset:4% 6%; display:flex; gap:14px}
-#lb-img{flex:1; min-width:0; background:var(--bg2); border-radius:10px; object-fit:contain; width:100%; height:100%}
+#lb-img,#lb-video{flex:1; min-width:0; background:#050608; border-radius:10px; object-fit:contain; width:100%; height:100%}
+#lb-audio{flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:28px; background:var(--bg2); border:1px solid var(--line); border-radius:10px; padding:28px}
+#lb-audio-icon{width:min(280px,55%); height:auto; border-radius:18px; box-shadow:var(--shadow-md)}
+#lb-audio-player,#hk-audio-player{width:min(520px,90%)}
+#lb-video-error{position:absolute; left:6%; right:36%; bottom:6%; padding:12px 16px;
+  background:#181b22ee; border:1px solid var(--danger); color:var(--fg); border-radius:10px; text-align:center}
+#btn-remove-folder,#btn-rename-folder{white-space:nowrap}
+.folder-rename-path{word-break:break-all; color:var(--fg2); font-size:12px; margin-bottom:8px}
 #lb-side{width:330px; background:var(--bg2); border:1px solid var(--line); border-radius:10px;
   padding:14px; display:flex; flex-direction:column; gap:10px; overflow-y:auto}
 #lb-meta{font-size:12px; color:var(--fg2); white-space:pre-wrap; word-break:break-all}
@@ -135,6 +165,11 @@ dialog::backdrop{background:#000a}
 #dlg-form label{display:block; font-size:12px; color:var(--fg2); margin:8px 0 3px}
 #dlg-form input,#dlg-form select{width:100%; background:var(--bg3); border:1px solid var(--line);
   color:var(--fg); border-radius:6px; padding:7px}
+#dlg-form .remove-choice{display:flex; align-items:flex-start; gap:10px; margin:10px 0; padding:11px;
+  color:var(--fg); background:var(--bg3); border:1px solid var(--line); border-radius:8px; cursor:pointer}
+#dlg-form .remove-choice input{width:auto; flex:0 0 auto; margin:3px 0 0; accent-color:var(--acc)}
+#dlg-form .remove-choice span{display:block; color:var(--fg2); line-height:1.45; margin-top:3px}
+#dlg-form .remove-choice.danger-choice{border-color:color-mix(in srgb, var(--danger) 55%, var(--line))}
 #dlg-form menu{display:flex; justify-content:flex-end; gap:8px; margin-top:14px}
 ::-webkit-scrollbar{width:10px; height:10px}
 ::-webkit-scrollbar-thumb{background:var(--bg3); border-radius:5px}
@@ -512,8 +547,12 @@ body[data-theme="solarized"] {
 /* Stage: image centered, big Tinder-style overlay buttons */
 .hk-stage{flex:1; position:relative; display:flex; align-items:center; justify-content:center;
   min-height:0; padding:18px}
-#hk-img{max-width:100%; max-height:100%; object-fit:contain; border-radius:10px;
+#hk-img,#hk-video{max-width:100%; max-height:100%; object-fit:contain; border-radius:10px;
   box-shadow:0 12px 48px rgba(0,0,0,.6); user-select:none}
+#hk-video{width:min(100%,1100px); height:100%; background:#050608}
+#hk-audio{display:flex; flex-direction:column; align-items:center; justify-content:center; gap:28px;
+  width:min(760px,100%); padding:32px; background:var(--bg2); border:1px solid var(--line); border-radius:10px}
+#hk-audio-icon{width:min(240px,55%); height:auto; border-radius:18px; box-shadow:var(--shadow-md)}
 .hk-overlay{position:absolute; inset:18px; display:flex; align-items:center; justify-content:center;
   gap:min(38vw, 460px); pointer-events:none}
 .hk-overlay button{pointer-events:auto; width:min(150px, 17vw); height:min(150px, 17vw); border-radius:50%;

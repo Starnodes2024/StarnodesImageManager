@@ -10,6 +10,15 @@ tests/_testimgs/
 tests/_simhome_test/
 tests/_caption_worker_home/
 tests/_caption_gpu_home/
+tests/_media_test_home/
+tests/_media_test_files/
+tests/_media_keep_outside.txt
+tests/_browser_test_home/
+tests/_browser_test_files/
+tests/_browser_small_folder/
+tests/_browser_added_folder/
+tests/_browser_artifacts/
+tests/_playwright-browsers/
 
 # --- build output (uploaded as GitHub release assets instead) ---
 dist/

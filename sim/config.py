@@ -18,9 +18,19 @@ THUMB_DIR.mkdir(parents=True, exist_ok=True)
 TRASH_DIR.mkdir(parents=True, exist_ok=True)
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
-# Image extensions we index
+# Media extensions we index. FFmpeg supplies video frames without a separate
+# system installation; browser playback still depends on each file's codec.
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".avif"}
-VIDEO_EXTS: set[str] = set()  # reserved for future
+VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi"}
+AUDIO_EXTS = {".wav", ".mp3", ".flac", ".opus"}
+NON_IMAGE_EXTS = VIDEO_EXTS | AUDIO_EXTS
+MEDIA_EXTS = IMAGE_EXTS | NON_IMAGE_EXTS
+
+def is_video(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in VIDEO_EXTS
+
+def is_audio(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in AUDIO_EXTS
 
 THUMB_SIZE = 256          # px, longest edge for cached thumbs
 

@@ -3,3 +3,4 @@ uvicorn[standard]>=0.30
 Pillow>=10.4
 numpy>=1.26
 pywebview>=5.0
+imageio-ffmpeg==0.8.2

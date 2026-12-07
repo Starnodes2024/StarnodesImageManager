@@ -173,8 +173,10 @@ def _parse_comfy_prompt(info: dict) -> dict:
     return out
 
 def extract_meta(path: str) -> dict:
-    """Return {gen_model, gen_prompt, gen_seed, gen_steps, gen_sampler} (or {}) fast.
-    Uses Pillow to read chunks/exif; never decodes pixel data for PNGs beyond header."""
+    """Return embedded generation metadata for still images only."""
+    from . import config
+    if config.is_video(path) or config.is_audio(path):
+        return {}
     out = {}
     try:
         from PIL import Image
@@ -223,8 +225,14 @@ def extract_meta(path: str) -> dict:
         return {}
 
 def image_size(path: str):
-    """Cheap size probe — Pillow reads only the header."""
+    """Read still-image/video dimensions; audio needs no visual dimensions."""
+    from . import config
     try:
+        if config.is_audio(path):
+            return 0, 0
+        if config.is_video(path):
+            from . import video
+            return video.probe(path)
         from PIL import Image
         with Image.open(path) as im:
             return im.width, im.height

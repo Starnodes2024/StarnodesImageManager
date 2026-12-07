@@ -33,6 +33,8 @@
       <span class="topsep"></span>
       <button id="btn-caption" class="primary" data-i18n="btn_caption">✨ Caption</button>
       <button id="btn-caption-folder" data-i18n="btn_caption_folder" data-i18n-title="title_caption_folder" title="Caption ALL images in the selected folder (even ones with prompts)">📁 Caption folder</button>
+      <button id="btn-rename-folder" class="hidden" data-i18n="btn_rename_folder" data-i18n-title="title_rename_folder" title="Rename the selected folder on disk">✏ Rename folder</button>
+      <button id="btn-remove-folder" class="danger hidden" data-i18n="btn_remove_folder" data-i18n-title="title_remove_folder" title="Remove the selected folder from SIM or permanently delete it">🗑 Remove folder</button>
       <span id="selbar" class="hidden">
         <b id="selcount"></b>
         <button data-act="tag" data-i18n="act_tag">🏷 Tag</button>
@@ -91,7 +93,13 @@
 <div id="lightbox" class="hidden">
   <div id="lb-backdrop"></div>
   <div id="lb-panel">
-    <img id="lb-img">
+    <img id="lb-img" alt="Preview">
+    <video id="lb-video" class="hidden" controls preload="metadata" playsinline></video>
+    <div id="lb-audio" class="hidden">
+      <img id="lb-audio-icon" alt="Audio file">
+      <audio id="lb-audio-player" controls preload="metadata"></audio>
+    </div>
+    <div id="lb-video-error" class="hidden" role="status"></div>
     <div id="lb-side">
       <div id="lb-meta"></div>
       <label><span data-i18n="lb_caption">Caption</span> <textarea id="lb-caption" rows="4"></textarea></label>
@@ -124,6 +132,11 @@
   </div>
   <div class="hk-stage">
     <img id="hk-img" alt="">
+    <video id="hk-video" class="hidden" controls preload="metadata" playsinline></video>
+    <div id="hk-audio" class="hidden">
+      <img id="hk-audio-icon" alt="Audio file">
+      <audio id="hk-audio-player" controls preload="metadata"></audio>
+    </div>
     <div class="hk-overlay">
       <button id="hk-keep" class="hk-keep" data-i18n-title="hk_keep_tip" title="Keep this image and go to the next (→ / K / Space)">
         <span class="hk-big">✓</span><span class="hk-label" data-i18n="hk_keep">KEEP</span></button>
@@ -140,6 +153,10 @@
 </div>
 
 <div id="toast"></div>
+<div id="folder-menu" class="hidden" role="menu">
+  <button id="folder-menu-rename" type="button" role="menuitem" data-i18n="btn_rename_folder">✏ Rename folder</button>
+  <button id="folder-menu-remove" type="button" role="menuitem" class="danger-text" data-i18n="btn_remove_folder">🗑 Remove folder</button>
+</div>
 <dialog id="dlg">
   <form method="dialog" id="dlg-form">
     <h3 id="dlg-title"></h3>
@@ -173,6 +190,12 @@
           <option value="HuggingFaceTB/SmolVLM2-500M-Video-Instruct" data-i18n="model_smol500">SmolVLM2 500M (fast, low VRAM)</option>
         </select></label>
       <p><small data-i18n="model_download_note">The selected model downloads on first caption use. 4B models need more disk space and VRAM.</small></p>
+      <label><span data-i18n="set_attention">Attention acceleration</span>
+        <select id="set-attention">
+          <option value="sdpa" data-i18n="attention_sdpa">SDPA (recommended, compatible)</option>
+          <option value="sage" data-i18n="attention_sage">SageAttention (optional NVIDIA acceleration)</option>
+        </select></label>
+      <p class="hint" id="sage-status"></p>
       <label><span data-i18n="set_prompt">Caption system prompt (Qwen3-VL / CapRL / SmolVLM)</span>
         <textarea id="set-prompt" rows="6" data-i18n-ph="set_prompt_ph" placeholder="Describe this image in detail..."></textarea></label>
       <label><span data-i18n="set_maxtok">Max caption tokens</span> <input id="set-maxtok" type="number" value="256"></label>

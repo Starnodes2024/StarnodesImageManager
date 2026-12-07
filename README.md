@@ -8,7 +8,8 @@ export with metadata — all on your own PC. No cloud library, no accounts, no t
 **Current release: 2.2.0** — expandable folder tree, real folder renaming and
 WAV / MP3 / FLAC / OPUS playback.
 
-<img src="sim/static/assets/app-icon-512.png" width="128" alt="SIM v2 mascot">
+<img width="1280" height="766" alt="image" src="https://github.com/user-attachments/assets/42fdf7d5-8086-490e-8a4d-64ca665b932b" />
+
 
 ## ✨ Features
 
@@ -44,7 +45,8 @@ WAV / MP3 / FLAC / OPUS playback.
 - 🌍 **Multi-language UI**, multiple themes
 - 💾 **100% local** — your media library and AI processing stay on your machine
 
-<img width="1054" height="609" alt="SIM v2 media library" src="https://github.com/user-attachments/assets/cca41b3d-4ed0-4758-99ba-7e73c6463268" />
+<img width="1280" height="749" alt="image" src="https://github.com/user-attachments/assets/d7f70b6a-2af0-47c4-b740-d2edc73884dd" />
+
 
 ## 📥 Install (Windows 10/11, 64-bit)
 

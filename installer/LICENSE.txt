@@ -39,7 +39,7 @@ do not install or use the Software.
 
 5. THIRD-PARTY COMPONENTS
    The Software uses third-party Python packages and can download AI models
-   (e.g. Florence-2, Qwen2.5-VL, PyTorch). These remain under their own
+   (e.g. Qwen3-VL, CapRL, PyTorch). These remain under their own
    licenses as listed in THIRD-PARTY-LICENSES.txt. The AI models are
    downloaded directly from their original sources and are NOT part of
    the Software.

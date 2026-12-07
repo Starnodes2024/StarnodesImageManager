@@ -52,7 +52,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "startmenu"; Description: "Add to &Start Menu (program group with uninstaller)"; GroupDescription: "Shortcuts:"; Flags: checkedonce
-Name: "ai"; Description: "Install AI captioning (PyTorch + models, auto GPU/CPU; recommended)"; GroupDescription: "Components:"; Flags: checkedonce
+Name: "ai"; Description: "Install AI captioning runtime (PyTorch, auto GPU/CPU; models download on first use)"; GroupDescription: "Components:"; Flags: checkedonce
 
 [Files]
 Source: "..\sim\*"; DestDir: "{app}\sim"; Flags: recursesubdirs ignoreversion; Excludes: "__pycache__\*,*.pyc"

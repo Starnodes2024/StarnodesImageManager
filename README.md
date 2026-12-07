@@ -13,9 +13,11 @@ No cloud, no accounts, no telemetry.
   browser needed). Closing the window stops the app completely; a red Quit
   button and an automatic idle-shutdown cover browser mode too
 - 🔍 **Instant full-text search** over prompts, captions, tags, model names (SQLite FTS5)
-- 🤖 **AI captioning built in** — Florence-2 (and optional Qwen2.5-VL for
-  detailed captions). GPU-accelerated on **NVIDIA (CUDA 12.8)** and
-  **AMD (ROCm 7.2.1)**, with automatic CPU fallback
+- 🤖 **AI captioning built in** — Huihui Qwen3-VL 2B/4B for general captions,
+  CapRL 2B/4B for dense descriptions, and SmolVLM2 256M/500M for fast bulk
+  tagging and lightweight captions. Six choices through native Transformers
+  5.26 support. GPU-accelerated on **NVIDIA (CUDA 12.8)** and supported
+  **AMD (ROCm 7.2.1)** hardware, with automatic CPU fallback
 - 🏷️ **Auto-tags** and **NSFW/SFW rating**
 - 🧹 **Duplicate finder** (perceptual hash), trash & restore, easy housekeeping
 - 🗂️ **Collections**, folder tree with subfolder support, filters for
@@ -35,6 +37,8 @@ page and run it.
 - No Python? The installer sets up Python 3.12 for you automatically
 - Picks the right AI runtime for your hardware:
   NVIDIA → CUDA · AMD Radeon RDNA3+ / Ryzen AI → ROCm · otherwise → CPU
+  NVIDIA → CUDA · supported AMD Radeon / Ryzen AI and additional RX 7000 cards
+  → ROCm · otherwise → CPU
 - Your library lives in `data\` inside the install folder and survives
   uninstalls
 <img width="1045" height="603" alt="image" src="https://github.com/user-attachments/assets/f05250fe-226d-4c98-b4ff-2c4a03b957e7" />
@@ -47,6 +51,14 @@ page and run it.
 > RX 7800 XT) and falls back to the CPU build automatically if the GPU check
 > fails. Everything else still works via CPU.
 > First AI caption run downloads the model once (~1.5 GB).
+> R9700 and Ryzen AI Max / AI 9 iGPUs. Thanks to PR #5, the installer also
+> attempts the RX 7900 XT / GRE, RX 7800 XT, RX 7700 XT, RX 7600 / 7600 XT
+> and corresponding laptop M/S variants (the contributor verified an RX 7800
+> XT). It automatically falls back to CPU if the GPU runtime check fails.
+> Everything else still works via CPU.
+> First use downloads only your selected model: a lightweight SmolVLM
+> checkpoint or several GB for a 2B/4B model. Models are stored locally in
+> `data\models`. The SmolVLM choices are ideal for low-memory machines.
 
 ## 🛠️ Run from source (developers)
 

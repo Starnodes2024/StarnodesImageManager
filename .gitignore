@@ -8,6 +8,8 @@ data/
 .sim2/
 tests/_testimgs/
 tests/_simhome_test/
+tests/_caption_worker_home/
+tests/_caption_gpu_home/
 
 # --- build output (uploaded as GitHub release assets instead) ---
 dist/

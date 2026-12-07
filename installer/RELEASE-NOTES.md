@@ -17,8 +17,13 @@ duplicates, rate NSFW/SFW, export with metadata — all on your own machine.
   the window quits the app. Start Menu program group incl. uninstaller, which
   optionally removes your library only if you explicitly say yes
 - 🔍 **Instant full-text search** over prompts, captions, tags and model names
-- 🤖 **AI captioning built in** — Florence-2 on your NVIDIA GPU (CUDA 12.8),
-  automatic CPU fallback. No cloud, no API keys, your images never leave your PC
+- 🤖 **AI captioning built in** — six native Transformers 5.26 models:
+  Huihui Qwen3-VL 2B/4B for general captions, CapRL 2B/4B for dense
+  descriptions, and SmolVLM2 256M/500M for ultra-fast bulk tagging and
+  lightweight captions on low-memory PCs. Includes custom prompts, live
+  model-loading and per-image progress, and clear errors
+- ⚡ **GPU or CPU** — NVIDIA CUDA 12.8, supported AMD cards via ROCm 7.2.1,
+  and automatic CPU fallback; small models need much less VRAM
 - 🧹 **Duplicate finder** (perceptual hash), trash & restore, easy housekeeping
 - 🏷️ **Auto-tags and NSFW/SFW rating**
 - 📤 **Export** with sidecar metadata (or as one zip)
@@ -29,7 +34,7 @@ duplicates, rate NSFW/SFW, export with metadata — all on your own machine.
 
 | File | Size | SHA-256 |
 |------|------|---------|
-| `SIM-v2-Setup-2.0.0.exe` | ~4 MB | `ECE5502A80BD06D280BDA591D223CB3032C89EA5E99F4FBC0501D1BF8AE7D175` |
+| `SIM-v2-Setup-2.0.0.exe` | ~4 MB | `055A0F660F37E11161BC66BC4E582ECC0C192FBA0F185F9029B85565EDA5EBF1` |
 
 ### 🚀 Installation
 
@@ -41,13 +46,15 @@ duplicates, rate NSFW/SFW, export with metadata — all on your own machine.
 - Works on **Windows 10/11 64-bit**, no admin rights required
 - **No Python installed?** The installer takes care of it automatically
   (installs Python 3.12 for your user account only — nothing system-wide)
-- **No NVIDIA GPU?** AMD users with a supported Radeon card (RX 9070 / 9070 XT /
-  9060 XT, RX 7900 XTX, PRO W7900, AI PRO R9700) or a Ryzen AI Max / AI 9 APU
-  get **native GPU acceleration via ROCm 7.2.1** — the installer uses AMD's
-  official PyTorch wheels automatically (requires Adrenalin driver 26.2.2+).
-  All other systems (older AMD, Intel Arc, no GPU) use the CPU build of
-  PyTorch — captioning still works, just slower.
-- First AI captioning run downloads the model once (~1.5 GB from Hugging Face)
+- **No NVIDIA GPU?** The installer uses **native ROCm 7.2.1 acceleration** on
+  AMD's validated Radeon / Ryzen AI cards and, thanks to PR #5, also attempts
+  RX 7900 XT / GRE, RX 7800 XT, RX 7700 XT, RX 7600 / 7600 XT and corresponding
+  laptop variants (contributor-tested on RX 7800 XT). Requires Adrenalin driver
+  26.2.2+. If the runtime check fails, it automatically installs the CPU build.
+  All other systems (older AMD, Intel Arc, no GPU) also use CPU — captioning
+  still works, just slower.
+- First use downloads only your selected model from Hugging Face: a lightweight
+  SmolVLM checkpoint or several GB for a 2B/4B model, stored in `data\models`
 
 Your library lives in a `data` folder inside the installation directory.
 Uninstalling never deletes it.
@@ -77,5 +84,6 @@ components and AI models keep their own licenses (`THIRD-PARTY-LICENSES.txt`).
        so users can verify the file themselves
 8. [ ] Before publishing: do one manual install on a machine/VM and run one
        AI caption job (verifies the multi-GB CUDA download path end to end).
-       The AMD/ROCm path was build-tested and URL-verified only (no AMD GPU
-       on the dev machine) — if you know an AMD user, a beta test is gold.
+       PR #5's contributor verified ROCm initialization and FP16 compute on an
+       RX 7800 XT; broader AMD coverage and the full installer still benefit
+       from beta reports because the development machine has no AMD GPU.
